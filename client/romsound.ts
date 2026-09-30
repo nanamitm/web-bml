@@ -24,7 +24,7 @@ const sampleRate = 12000 * 2;
 
 function fromBase64(input: string): Uint8Array<ArrayBuffer> {
     if ("fromBase64" in globalThis.Uint8Array) {
-        return Uint8Array.fromBase64(input);
+        return (Uint8Array as any).fromBase64(input);
     } else {
         return Uint8Array.from(window.atob(input), c => c.charCodeAt(0));
     }

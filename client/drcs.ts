@@ -728,7 +728,7 @@ let base64Table: string[] = [];
 function toBase64(input: Uint8Array): string {
     // Node 25からなため
     if ("toBase64" in Uint8Array.prototype) {
-        return input.toBase64();
+        return (input as any).toBase64();
     }
     if (base64Table.length === 0) {
         base64Table = Array.from({ length: 64 }).map((_, i) => globalThis.btoa(String.fromCharCode(i << 2)).charAt(0));
