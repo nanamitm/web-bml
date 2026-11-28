@@ -261,10 +261,16 @@ export function decodeTS(options: DecodeTSOptions) {
         });
         pcrPID = section.pcrPID;
         pidToComponent = ptc;
-        if (!pmtRetrieved || componentToPid.size !== ctp.size || [...componentToPid.keys()].some((x) => !ctp.has(x))) {
+        const componentsChanged = componentToPid.size !== ctp.size || [...ctp].some(([id, component]) => {
+            const previous = componentToPid.get(id);
+            return previous == null || previous.pid !== component.pid ||
+                previous.streamType !== component.streamType || previous.dataComponentId !== component.dataComponentId ||
+                JSON.stringify(previous.bxmlInfo) !== JSON.stringify(component.bxmlInfo);
+        });
+        componentToPid = ctp;
+        if (!pmtRetrieved || componentsChanged) {
             // PMTが変更された
             // console.log("PMT changed");
-            componentToPid = ctp;
             pmtRetrieved = true;
             const msg: wsApi.PMTMessage = {
                 type: "pmt",
