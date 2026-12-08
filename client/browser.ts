@@ -1193,7 +1193,7 @@ export class BrowserAPI {
             this.logger.log(`${this.logger.prefix}reloadActiveDocument`);
             return this.browser.launchDocument(this.browser.getActiveDocument()!);
         },
-        launchExApp: (uriname: string, MIME_type: string, ...Ex_info: string[]): number => {
+        launchExApp: (uriname: string, MIME_type?: string, ...Ex_info: string[]): number => {
             this.logger.log(`${this.logger.prefix}launchExApp`, { uriname, MIME_type, Ex_info });
             return NaN;
         },

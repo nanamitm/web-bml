@@ -389,7 +389,11 @@ export function defineBrowserBinding(context: Context, resources: Resources, bro
 
     function* reloadActiveDocument() {
         logger.log(`${logger.prefix}reloadActiveDocument`);
-        const r = content.launchDocument(browserAPI.browser.getActiveDocument()!);
+        const activeDocument = browserAPI.browser.getActiveDocument();
+        if (activeDocument == null) {
+            return NaN;
+        }
+        const r = content.launchDocument(activeDocument);
         yield LAUNCH_DOCUMENT_CALLED;
         return r;
     }
@@ -404,13 +408,11 @@ export function defineBrowserBinding(context: Context, resources: Resources, bro
     function* X_DPA_launchDocWithLink(documentName: string, transitionStyle: string | undefined) {
         logger.log(`${logger.prefix}%X_DPA_launchDocWithLink`, "font-size: 4em", documentName);
         if (resources.profile !== Profile.TrProfileC) {
-            yield LAUNCH_DOCUMENT_CALLED;
             return NaN;
         }
         // 絶対URIを使用すること
         // TR-B14 第三分冊 8.3.10.2
         if (!documentName.startsWith("http://") && !documentName.startsWith("https://")) {
-            yield LAUNCH_DOCUMENT_CALLED;
             return NaN;
         }
         if (!resources.isInternetContent) {
@@ -429,12 +431,14 @@ export function defineBrowserBinding(context: Context, resources: Resources, bro
         logger.log(`${logger.prefix}%cepgTune`, "font-size: 4em", service_ref);
         const { originalNetworkId, transportStreamId, serviceId } = resources.parseServiceReference(service_ref);
         if (originalNetworkId == null || transportStreamId == null || serviceId == null) {
-            yield LAUNCH_DOCUMENT_CALLED;
             return NaN;
         } else {
             const r = epg.tune?.(originalNetworkId, transportStreamId, serviceId);
-            yield LAUNCH_DOCUMENT_CALLED;
-            return r;
+            if (r) {
+                yield LAUNCH_DOCUMENT_CALLED;
+                return 1;
+            }
+            return NaN;
         }
     }
     browser.properties.set("epgGetEventStartTime", {
@@ -458,8 +462,9 @@ export function defineBrowserBinding(context: Context, resources: Resources, bro
     browser.properties.set("epgIsReserved", {
         ...desc,
         value: newNativeFunction(context.realm.intrinsics.FunctionPrototype, function* browser$epgIsReserved(ctx, _self, args, caller) {
-            return browserAPI.browser.epgIsReserved(yield* toString(ctx, args[0], caller));
-        }, 1, "epgIsReserved"),
+            const startTime = getDateObjectValue(args[1]);
+            return browserAPI.browser.epgIsReserved(yield* toString(ctx, args[0], caller), startTime == null ? undefined : new Date(startTime));
+        }, 2, "epgIsReserved"),
     });
     browser.properties.set("epgReserve", {
         ...desc,
@@ -533,18 +538,23 @@ export function defineBrowserBinding(context: Context, resources: Resources, bro
                     return NaN;
                 }
                 a = [];
+                let dataIndex = 0;
                 for (let i = 0; i < fields.length; i++) {
                     const field = fields[i];
+                    if (field.type === BT.BinaryTableType.Pad) {
+                        continue;
+                    }
+                    const key = String(dataIndex++);
                     switch (field.type) {
                         case BT.BinaryTableType.Boolean:
-                            a[i] = toBoolean(yield* getProperty(ctx, args[8], String(i), caller));
+                            a.push(toBoolean(yield* getProperty(ctx, args[8], key, caller)));
                             break;
                         case BT.BinaryTableType.UnsignedInteger:
                         case BT.BinaryTableType.Integer:
-                            a[i] = yield* toNumber(ctx, yield* getProperty(ctx, args[8], String(i), caller), caller);
+                            a.push(yield* toNumber(ctx, yield* getProperty(ctx, args[8], key, caller), caller));
                             break;
                         case BT.BinaryTableType.String:
-                            a[i] = yield* toString(ctx, yield* getProperty(ctx, args[8], String(i), caller), caller);
+                            a.push(yield* toString(ctx, yield* getProperty(ctx, args[8], key, caller), caller));
                             break;
                     }
                 }
@@ -639,7 +649,7 @@ export function defineBrowserBinding(context: Context, resources: Resources, bro
     browser.properties.set("unlockModuleOnMemory", {
         ...desc,
         value: newNativeFunction(context.realm.intrinsics.FunctionPrototype, function* browser$unlockModuleOnMemory(ctx, _self, args, caller) {
-            return browserAPI.browser.unlockModuleOnMemory(yield* toString(ctx, args[0], caller));
+            return browserAPI.browser.unlockModuleOnMemory(args[0] == null ? args[0] : yield* toString(ctx, args[0], caller));
         }, 1, "unlockModuleOnMemory"),
     });
     browser.properties.set("setCachePriority", {
@@ -651,7 +661,7 @@ export function defineBrowserBinding(context: Context, resources: Resources, bro
     browser.properties.set("unlockModuleOnMemoryEx", {
         ...desc,
         value: newNativeFunction(context.realm.intrinsics.FunctionPrototype, function* browser$unlockModuleOnMemoryEx(ctx, _self, args, caller) {
-            return browserAPI.browser.unlockModuleOnMemoryEx(yield* toString(ctx, args[0], caller));
+            return browserAPI.browser.unlockModuleOnMemoryEx(args[0] == null ? args[0] : yield* toString(ctx, args[0], caller));
         }, 1, "unlockModuleOnMemoryEx"),
     });
     browser.properties.set("unlockAllModulesOnMemory", {
@@ -663,13 +673,13 @@ export function defineBrowserBinding(context: Context, resources: Resources, bro
     browser.properties.set("lockModuleOnMemory", {
         ...desc,
         value: newNativeFunction(context.realm.intrinsics.FunctionPrototype, function* browser$lockModuleOnMemory(ctx, _self, args, caller) {
-            return browserAPI.browser.lockModuleOnMemory(yield* toString(ctx, args[0], caller));
+            return browserAPI.browser.lockModuleOnMemory(args[0] == null ? args[0] : yield* toString(ctx, args[0], caller));
         }, 1, "lockModuleOnMemory"),
     });
     browser.properties.set("lockModuleOnMemoryEx", {
         ...desc,
         value: newNativeFunction(context.realm.intrinsics.FunctionPrototype, function* browser$lockModuleOnMemoryEx(ctx, _self, args, caller) {
-            return browserAPI.browser.lockModuleOnMemoryEx(yield* toString(ctx, args[0], caller));
+            return browserAPI.browser.lockModuleOnMemoryEx(args[0] == null ? args[0] : yield* toString(ctx, args[0], caller));
         }, 1, "lockModuleOnMemoryEx"),
     });
     browser.properties.set("lockScreen", {
@@ -677,12 +687,6 @@ export function defineBrowserBinding(context: Context, resources: Resources, bro
         value: newNativeFunction(context.realm.intrinsics.FunctionPrototype, function* browser$lockScreen(ctx, _self, args, caller) {
             return browserAPI.browser.lockScreen();
         }, 0, "lockScreen"),
-    });
-    browser.properties.set("unlockScreen", {
-        ...desc,
-        value: newNativeFunction(context.realm.intrinsics.FunctionPrototype, function* browser$unlockScreen(ctx, _self, args, caller) {
-            return browserAPI.browser.unlockScreen();
-        }, 0, "unlockScreen"),
     });
     browser.properties.set("getBrowserSupport", {
         ...desc,
@@ -727,7 +731,7 @@ export function defineBrowserBinding(context: Context, resources: Resources, bro
         ...desc,
         value: newNativeFunction(context.realm.intrinsics.FunctionPrototype, function* browser$launchExApp(ctx, _self, args, caller) {
             const uriname = yield* toString(ctx, args[0], caller);
-            const MIME_type = yield* toString(ctx, args[1], caller);
+            const MIME_type = args[1] === undefined ? undefined : yield* toString(ctx, args[1], caller);
             const Ex_info: string[] = [];
             for (let a of args.slice(2)) {
                 Ex_info.push(yield* toString(ctx, a, caller));
@@ -767,22 +771,28 @@ export function defineBrowserBinding(context: Context, resources: Resources, bro
                 return NaN;
             }
             const a: any[] = [];
+            let dataIndex = 0;
             for (let i = 0; i < fields.length; i++) {
                 const field = fields[i];
+                if (field.type === BT.BinaryTableType.Pad) {
+                    continue;
+                }
+                const key = String(dataIndex++);
                 switch (field.type) {
                     case BT.BinaryTableType.Boolean:
-                        a[i] = toBoolean(yield* getProperty(ctx, args[2], String(i), caller));
+                        a.push(toBoolean(yield* getProperty(ctx, args[2], key, caller)));
                         break;
                     case BT.BinaryTableType.UnsignedInteger:
                     case BT.BinaryTableType.Integer:
-                        a[i] = yield* toNumber(ctx, yield* getProperty(ctx, args[2], String(i), caller), caller);
+                        a.push(yield* toNumber(ctx, yield* getProperty(ctx, args[2], key, caller), caller));
                         break;
                     case BT.BinaryTableType.String:
-                        a[i] = yield* toString(ctx, yield* getProperty(ctx, args[2], String(i), caller), caller);
+                        a.push(yield* toString(ctx, yield* getProperty(ctx, args[2], key, caller), caller));
                         break;
                 }
             }
-            return browserAPI.browser.writePersistentArray(filename, structure, a);
+            const period = getDateObjectValue(args[3]);
+            return browserAPI.browser.writePersistentArray(filename, structure, a, period == null ? undefined : new Date(period));
         }, 3, "writePersistentArray"),
     });
     browser.properties.set("checkAccessInfoOfPersistentArray", {
@@ -804,22 +814,28 @@ export function defineBrowserBinding(context: Context, resources: Resources, bro
                 return NaN;
             }
             const a: any[] = [];
+            let dataIndex = 0;
             for (let i = 0; i < fields.length; i++) {
                 const field = fields[i];
+                if (field.type === BT.BinaryTableType.Pad) {
+                    continue;
+                }
+                const key = String(dataIndex++);
                 switch (field.type) {
                     case BT.BinaryTableType.Boolean:
-                        a[i] = toBoolean(yield* getProperty(ctx, args[2], String(i), caller));
+                        a.push(toBoolean(yield* getProperty(ctx, args[2], key, caller)));
                         break;
                     case BT.BinaryTableType.UnsignedInteger:
                     case BT.BinaryTableType.Integer:
-                        a[i] = yield* toNumber(ctx, yield* getProperty(ctx, args[2], String(i), caller), caller);
+                        a.push(yield* toNumber(ctx, yield* getProperty(ctx, args[2], key, caller), caller));
                         break;
                     case BT.BinaryTableType.String:
-                        a[i] = yield* toString(ctx, yield* getProperty(ctx, args[2], String(i), caller), caller);
+                        a.push(yield* toString(ctx, yield* getProperty(ctx, args[2], key, caller), caller));
                         break;
                 }
             }
-            return browserAPI.browser.writePersistentArrayWithAccessCheck(filename, structure, a);
+            const period = getDateObjectValue(args[3]);
+            return browserAPI.browser.writePersistentArrayWithAccessCheck(filename, structure, a, period == null ? undefined : new Date(period));
         }, 3, "writePersistentArrayWithAccessCheck"),
     });
     browser.properties.set("readPersistentArrayWithAccessCheck", {
@@ -1147,8 +1163,9 @@ export function defineBrowserBinding(context: Context, resources: Resources, bro
     browser.properties.set("X_DPA_writeCproBM", {
         ...desc,
         value: newNativeFunction(context.realm.intrinsics.FunctionPrototype, function* browser$X_DPA_writeCproBM(ctx, _self, args, caller) {
-            return browserAPI.browser.X_DPA_writeCproBM(yield* toString(ctx, args[0], caller), yield* toString(ctx, args[1], caller), yield* toString(ctx, args[2], caller), yield* toNumber(ctx, args[3], caller));
-        }, 1, "X_DPA_writeCproBM"),
+            const expire = getDateObjectValue(args[4]);
+            return browserAPI.browser.X_DPA_writeCproBM(yield* toString(ctx, args[0], caller), yield* toString(ctx, args[1], caller), yield* toString(ctx, args[2], caller), yield* toNumber(ctx, args[3], caller), expire == null ? undefined : new Date(expire));
+        }, 4, "X_DPA_writeCproBM"),
     });
     browser.properties.set("X_DPA_launchDocWithLink", {
         ...desc,
@@ -1378,6 +1395,9 @@ export function defineBinaryTableBinding(context: Context, resources: Resources,
             }
             const result: any[][] = [];
             const r = bt.search(startRow, ...list.flatMap(x => x), logic, limitCount, result);
+            if (Number.isNaN(r)) {
+                return r;
+            }
             for (let i = 0; i < result.length; i++) {
                 yield* putProperty(ctx, resultArray, String(i), wrapArray(ctx, result[i]), caller);
             }
