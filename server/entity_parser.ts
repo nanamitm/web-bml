@@ -142,7 +142,7 @@ export class EntityParser {
             if (header != null) {
                 headers.push(header);
             } else {
-                break;
+                return null;
             }
         }
         const contentType = headers.find(x => x.name === "content-type");
@@ -328,8 +328,8 @@ export class EntityParser {
                 }
             }
         }
-        if (isSP(this.buffer[this.offset]) || isHT(this.buffer[this.offset])) {
-            while (this.offset < this.buffer.length && isSP(this.buffer[this.offset]) || isHT(this.buffer[this.offset])) {
+        if (this.offset < this.buffer.length && (isSP(this.buffer[this.offset]) || isHT(this.buffer[this.offset]))) {
+            while (this.offset < this.buffer.length && (isSP(this.buffer[this.offset]) || isHT(this.buffer[this.offset]))) {
                 this.offset++;
             }
             return true;
@@ -340,7 +340,7 @@ export class EntityParser {
     //                  but including LWS>
     readText(): string {
         const result: number[] = [];
-        for (; this.offset < this.buffer.length; this.offset++) {
+        while (this.offset < this.buffer.length) {
             const char = this.buffer[this.offset];
             // HTTP/1.0 headers may be folded onto multiple lines if each
             // continuation line begins with a space or horizontal tab. All linear
@@ -354,13 +354,14 @@ export class EntityParser {
                 break;
             }
             result.push(char);
+            this.offset++;
         }
         return utf8Decoder.decode(Uint8Array.from(result));
     }
     // qdtext         = <any TEXT except <">>
     readQdText(): string {
         const result: number[] = [];
-        for (; this.offset < this.buffer.length; this.offset++) {
+        while (this.offset < this.buffer.length) {
             const char = this.buffer[this.offset];
             // HTTP/1.0 headers may be folded onto multiple lines if each
             // continuation line begins with a space or horizontal tab. All linear
@@ -383,26 +384,32 @@ export class EntityParser {
                     this.offset++;
                     result.push(this.buffer[this.offset]);
                 }
+                this.offset++;
                 continue;
             }
             if (char === 0x22) {
                 break;
             }
             result.push(char);
+            this.offset++;
         }
         return utf8Decoder.decode(Uint8Array.from(result));
     }
     // quoted-string  = ( <"> *(qdtext) <"> )
     readQuotedString(): string | null {
-        if (this.buffer[this.offset] !== 34) {
+        if (this.offset >= this.buffer.length || this.buffer[this.offset] !== 34) {
             return null;
         }
         this.offset++;
         const texts: string[] = [];
         while (this.offset < this.buffer.length && this.buffer[this.offset] !== 34) {
+            const prevOffset = this.offset;
             texts.push(this.readQdText());
+            if (this.offset === prevOffset) {
+                return null;
+            }
         }
-        if (this.buffer[this.offset] === 34) {
+        if (this.offset < this.buffer.length && this.buffer[this.offset] === 34) {
             this.offset++;
         }
         return texts.join("");
@@ -433,11 +440,13 @@ export class EntityParser {
         this.readImpliedLWS();
         while (this.offset < this.buffer.length && this.buffer[this.offset] === ";".charCodeAt(0)) {
             this.offset++;
+            this.readImpliedLWS();
             const parameter = this.readMediaTypeParameter();
             if (parameter == null) {
                 return null;
             }
             parameters.push(parameter);
+            this.readImpliedLWS();
         }
         return { type: type.toLowerCase(), originalType: type, subtype: subtype.toLowerCase(), originalSubtype: subtype, parameters };
     }
@@ -481,7 +490,7 @@ export function parseMediaType(tokens: FieldValue[]): { mediaType: MediaType | n
     }
     offset++;
     const subtype = tokens[offset];
-    if (type?.type !== "token") {
+    if (subtype?.type !== "token") {
         return {
             mediaType: { type: type.value.toLowerCase(), originalType: type.value, subtype: "", originalSubtype: "", parameters: [] },
             error: true
@@ -522,6 +531,9 @@ export function parseMediaType(tokens: FieldValue[]): { mediaType: MediaType | n
             };
         }
         parameters.push(parameter);
+        if (tokens[offset]?.type == "lws") {
+            offset++;
+        }
     }
     return {
         mediaType: { type: type.value.toLowerCase(), originalType: type.value, subtype: subtype.value.toLowerCase(), originalSubtype: subtype.value, parameters },
