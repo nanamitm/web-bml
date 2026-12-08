@@ -696,7 +696,7 @@ export class Content {
         }
         if (this.resources.profile === Profile.TrProfileC) {
             // STD-B24 第二分冊(2/2) 付属4 5.1.6
-            const focusable = element.nodeName.toLowerCase() === "a" || element.nodeName.toLowerCase() === "input" || element.nodeName.toLowerCase() === "textarea" || element.hasAttribute("onclick") || element.hasAttribute("onfocus") || element.hasAttribute("onblur") || element.hasAttribute("onkeydown") || element.hasAttribute("onkeyup");
+            const focusable = element.nodeName.toLowerCase() === "a" || element.nodeName.toLowerCase() === "input" || element.nodeName.toLowerCase() === "textarea" || element.hasAttribute("arib-onclick") || element.hasAttribute("arib-onfocus") || element.hasAttribute("arib-onblur") || element.hasAttribute("arib-onkeydown") || element.hasAttribute("arib-onkeyup");
             if (!focusable) {
                 return false;
             }
@@ -1071,7 +1071,7 @@ export class Content {
         focusElement = this.bmlDocument.currentFocus?.["node"];
         const target = focusElement;
         this.eventQueue.queueAsyncEvent(async () => {
-            const onkeydown = target?.getAttribute("onkeydown");
+            const onkeydown = target?.getAttribute("arib-onkeydown");
             if (target != null && onkeydown) {
                 this.eventDispatcher.setCurrentIntrinsicEvent({
                     keyCode: k as number,
@@ -1099,7 +1099,7 @@ export class Content {
                     this.focusHelper(elem);
                     this.logger.warn(`${this.logger.prefix}accesskey is half implemented.`);
                     // [6] 疑似的にkeyup割り込み事象が発生 keyCode = アクセスキー
-                    const onkeyup = elem.getAttribute("onkeyup");
+                    const onkeyup = elem.getAttribute("arib-onkeyup");
                     if (onkeyup != null) {
                         this.eventDispatcher.setCurrentIntrinsicEvent({
                             keyCode: k as number,
@@ -1120,7 +1120,7 @@ export class Content {
                         this.eventDispatcher.resetCurrentEvent();
                     }
                     // [6] 疑似的にkeydown割り込み事象が発生 keyCode = 決定キー
-                    const onkeydown = elem.getAttribute("onkeydown");
+                    const onkeydown = elem.getAttribute("arib-onkeydown");
                     k = AribKeyCode.Enter;
                     if (onkeydown != null) {
                         this.eventDispatcher.setCurrentIntrinsicEvent({
@@ -1268,7 +1268,7 @@ export class Content {
             } else if (!usedKeyList.some(x => x === keyGroup)) {
                 return false;
             }
-            const onkeyup = focusElement.getAttribute("onkeyup");
+            const onkeyup = focusElement.getAttribute("arib-onkeyup");
             if (onkeyup) {
                 this.eventDispatcher.setCurrentIntrinsicEvent({
                     keyCode,

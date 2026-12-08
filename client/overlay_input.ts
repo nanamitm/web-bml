@@ -41,9 +41,9 @@ export class OverlayInputApplication implements InputApplication {
     public launch({ characterType, allowedCharacters, maxLength, value, inputMode, callback }: InputApplicationLaunchOptions): void {
         this.input.maxLength = maxLength;
         this.input.value = value;
-        this.input.inputMode = inputMode;
+        this.input.type = inputMode === "password" ? "password" : "text";
         if (allowedCharacters != null) {
-            this.input.pattern = "[" + allowedCharacters.replace(/([\\\[\]])/g, "\\$1") + "]*";
+            this.input.pattern = "[" + allowedCharacters.replace(/([\\\[\]\-\^])/g, "\\$1") + "]*";
         } else {
             this.input.pattern = ".*";
         }
