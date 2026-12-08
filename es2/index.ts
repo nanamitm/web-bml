@@ -1623,21 +1623,12 @@ function parseVariableStatement(tokenizer: Tokenizer): VariableStatement {
 function parseVariableDeclarationList(tokenizer: Tokenizer): VariableDeclaration[] {
     const variableDeclarationList: VariableDeclaration[] = [];
     while (true) {
-        const identifier = tokenizer.current;
-        if (identifier.type !== "identifier") {
-            break;
-        }
         variableDeclarationList.push(parseVariableDeclaration(tokenizer));
         const comma = tokenizer.current;
         if (comma.type !== "punctuator" || comma.value !== ",") {
             break;
         }
         tokenizer.next();
-    }
-    if (variableDeclarationList.length === 0) {
-        throw new InterpreterSyntaxError(
-            ...formatUnexpectedTokenError("VariableDeclarationList", "identifier", tokenizer.current)
-        );
     }
     return variableDeclarationList;
 }
@@ -2052,7 +2043,7 @@ function parseMemberExpression(tokenizer: Tokenizer): MemberExpression {
                 end: tokenizer.current.end,
             };
             const token = tokenizer.current;
-            if (token.type !== "punctuator" && token.value !== ")") {
+            if (token.type !== "punctuator" || token.value !== ")") {
                 throw new InterpreterSyntaxError(...formatUnexpectedTokenError("MemberExpression", ")", token));
             }
             tokenizer.next();
@@ -3444,9 +3435,8 @@ function* putArrayProperty(
         desc.value = value;
     } else {
         const num = yield* toNumber(ctx, value, caller);
-        const integer = toInteger(num);
         const uint32 = toUint32(num);
-        if (integer !== uint32) {
+        if (num !== uint32) {
             throw new InterpreterRangeError(`Invalid array length: ${num}`, ctx, caller);
         }
         if (typeof desc.value !== "number") {
@@ -4192,9 +4182,15 @@ function createIntrinsics(): Intrinsics {
                         caller
                     );
                 }
-                const radix = args[0] === undefined ? 10 : yield* toNumber(ctx, args[0], caller);
-                // throws RnageError
-                return value.toString(radix); // l
+                const radix = args[0] === undefined ? 10 : toInteger(yield* toNumber(ctx, args[0], caller));
+                if (radix < 2 || radix > 36) {
+                    throw new InterpreterRangeError(
+                        `Number.prototype.toString: radix must be between 2 and 36: ${radix}`,
+                        ctx,
+                        caller
+                    );
+                }
+                return value.toString(radix);
             },
             1,
             "toString"
@@ -4371,7 +4367,7 @@ function createIntrinsics(): Intrinsics {
                 scope: {
                     ...ctx.scope,
                     callingInfo: {
-                        parent: ctx.scope.callingInfo?.parent,
+                        parent: ctx.scope.callingInfo,
                         name: "eval code",
                         caller,
                         evalCode: true,
@@ -4975,7 +4971,7 @@ function compareString(intrinsics: Intrinsics, primitiveLeft: string, primitiveR
         }
         return m < n;
     }
-    throw new Error("unreachable");
+    return primitiveLeft.length < primitiveRight.length;
 }
 
 function* compareValue(
@@ -5065,17 +5061,23 @@ function* equalsValue(ctx: Context, x: Value, y: Value, caller: Caller): Generat
     return false;
 }
 
+function toBMLInt32(r: number): number {
+    return Number.isFinite(r) ? r | 0 : NaN;
+}
+
 function* multiply(ctx: Context, left: Value, right: Value, caller: Caller): Generator<unknown, Value> {
-    return (yield* toNumber(ctx, left, caller)) * (yield* toNumber(ctx, right, caller));
+    const r = (yield* toNumber(ctx, left, caller)) * (yield* toNumber(ctx, right, caller));
+    return toBMLInt32(r);
 }
 
 function* divide(ctx: Context, left: Value, right: Value, caller: Caller): Generator<unknown, Value> {
     const r = (yield* toNumber(ctx, left, caller)) / (yield* toNumber(ctx, right, caller));
-    return Number.isFinite(r) ? r | 0 : NaN;
+    return toBMLInt32(r);
 }
 
 function* modulo(ctx: Context, left: Value, right: Value, caller: Caller): Generator<unknown, Value> {
-    return (yield* toNumber(ctx, left, caller)) % (yield* toNumber(ctx, right, caller));
+    const r = (yield* toNumber(ctx, left, caller)) % (yield* toNumber(ctx, right, caller));
+    return toBMLInt32(r);
 }
 
 function* add(ctx: Context, left: Value, right: Value, caller: Caller): Generator<unknown, Value> {
@@ -5085,12 +5087,12 @@ function* add(ctx: Context, left: Value, right: Value, caller: Caller): Generato
         return (yield* toString(ctx, primitiveLeft, caller)) + (yield* toString(ctx, primitiveRight, caller));
     }
     const r = (yield* toNumber(ctx, primitiveLeft, caller)) + (yield* toNumber(ctx, primitiveRight, caller));
-    return Number.isFinite(r) ? r | 0 : NaN;
+    return toBMLInt32(r);
 }
 
 function* subtract(ctx: Context, left: Value, right: Value, caller: Caller): Generator<unknown, Value> {
     const r = (yield* toNumber(ctx, left, caller)) - (yield* toNumber(ctx, right, caller));
-    return Number.isFinite(r) ? r | 0 : NaN;
+    return toBMLInt32(r);
 }
 
 function* leftShift(ctx: Context, left: Value, right: Value, caller: Caller): Generator<unknown, Value> {
@@ -5134,9 +5136,6 @@ function* evaluateExpression(ctx: Context, expression: Expression): Generator<un
             const ref = yield* evaluateExpression(ctx, expression.left);
             const left = yield* referenceGetValue(ctx, ref, expression);
             if ("name" in expression) {
-                if (left == null) {
-                    throw new InterpreterReferenceError(`can't access property ${expression.name}`, ctx, expression);
-                }
                 return {
                     baseObject: toObject(ctx.realm.intrinsics, left, ctx, expression),
                     name: expression.name,
@@ -5148,10 +5147,6 @@ function* evaluateExpression(ctx: Context, expression: Expression): Generator<un
                     yield* evaluateExpression(ctx, expression.right),
                     expression
                 );
-                if (left == null) {
-                    const name = yield* toString(ctx, right, expression);
-                    throw new InterpreterReferenceError(`can't access property ${escapeString(name)}`, ctx, expression);
-                }
                 const baseObject = toObject(ctx.realm.intrinsics, left, ctx, expression);
                 const name = yield* toString(ctx, right, expression);
                 return {
@@ -5195,14 +5190,17 @@ function* evaluateExpression(ctx: Context, expression: Expression): Generator<un
             if (call == null) {
                 throw new InterpreterTypeError("not callable", ctx, expression);
             }
-            let self = isReference(valueRef) && !valueRef.activation ? valueRef.baseObject : null;
+            let self =
+                isReference(valueRef) && !valueRef.activation && valueRef.baseObject != null
+                    ? valueRef.baseObject
+                    : ctx.realm.globalObject;
             return yield* call(ctx, self, args, expression);
         }
         case "postfixIncrementOperator": {
             const ref = yield* evaluateExpression(ctx, expression.expression);
             const value = yield* referenceGetValue(ctx, ref, expression);
             const number = yield* toNumber(ctx, value, expression);
-            const computed = number + 1;
+            const computed = toBMLInt32(number + 1);
             yield* referencePutValue(ctx, ref, computed, expression);
             return number;
         }
@@ -5210,7 +5208,7 @@ function* evaluateExpression(ctx: Context, expression: Expression): Generator<un
             const ref = yield* evaluateExpression(ctx, expression.expression);
             const value = yield* referenceGetValue(ctx, ref, expression);
             const number = yield* toNumber(ctx, value, expression);
-            const computed = number - 1;
+            const computed = toBMLInt32(number - 1);
             yield* referencePutValue(ctx, ref, computed, expression);
             return number;
         }
@@ -5251,7 +5249,7 @@ function* evaluateExpression(ctx: Context, expression: Expression): Generator<un
             const ref = yield* evaluateExpression(ctx, expression.expression);
             const value = yield* referenceGetValue(ctx, ref, expression);
             const number = yield* toNumber(ctx, value, expression);
-            const computed = number + 1;
+            const computed = toBMLInt32(number + 1);
             yield* referencePutValue(ctx, ref, computed, expression);
             return computed;
         }
@@ -5259,7 +5257,7 @@ function* evaluateExpression(ctx: Context, expression: Expression): Generator<un
             const ref = yield* evaluateExpression(ctx, expression.expression);
             const value = yield* referenceGetValue(ctx, ref, expression);
             const number = yield* toNumber(ctx, value, expression);
-            const computed = number - 1;
+            const computed = toBMLInt32(number - 1);
             yield* referencePutValue(ctx, ref, computed, expression);
             return computed;
         }
@@ -5285,7 +5283,7 @@ function* evaluateExpression(ctx: Context, expression: Expression): Generator<un
             if (isNaN(number)) {
                 return NaN;
             }
-            return -number;
+            return toBMLInt32(-number);
         }
         case "bitwiseNotOperator": {
             const value = yield* referenceGetValue(
@@ -5984,7 +5982,14 @@ function newFunction(ctx: Context, name: string, parameters: string[], block: Bl
         const scope: Scope = {
             parent: ctx.realm.globalScope,
             activation: true,
-            object: newObject(ctx.realm.intrinsics.ObjectPrototype),
+            object: {
+                internalProperties: {
+                    prototype: null,
+                    class: "Activation",
+                    value: undefined,
+                },
+                properties: new Map(),
+            },
             callingInfo: {
                 parent: ctx.scope.callingInfo,
                 caller,
@@ -6016,7 +6021,10 @@ function newFunction(ctx: Context, name: string, parameters: string[], block: Bl
         argumentsObject.internalProperties.get = function* (ctx, self, propertyName) {
             const name = iargToName.get(propertyName);
             if (name != null) {
-                return scope.object.properties.get(name)?.value;
+                if (self.properties.has(propertyName)) {
+                    return scope.object.properties.get(name)?.value;
+                }
+                iargToName.delete(propertyName);
             }
             const prop = self.properties.get(propertyName);
             return prop?.value;
@@ -6024,9 +6032,12 @@ function newFunction(ctx: Context, name: string, parameters: string[], block: Bl
         argumentsObject.internalProperties.put = function* (ctx, self, propertyName, value, caller: Caller) {
             const name = iargToName.get(propertyName);
             if (name != null) {
-                const prop = scope.object.properties.get(name);
-                if (prop != null) prop.value = value;
-                return;
+                if (self.properties.has(propertyName)) {
+                    const prop = scope.object.properties.get(name);
+                    if (prop != null) prop.value = value;
+                    return;
+                }
+                iargToName.delete(propertyName);
             }
             defaultPutProperty(ctx, self, propertyName, value, caller);
         };
@@ -6046,7 +6057,9 @@ function newFunction(ctx: Context, name: string, parameters: string[], block: Bl
         }
         // CreateMappedArgumentsObject
         for (let i = 0; i < args.length; i++) {
-            nameToIArg.set(parameters[i]!, String(i));
+            if (i < parameters.length) {
+                nameToIArg.set(parameters[i]!, String(i));
+            }
             argumentsObject.properties.set(String(i), {
                 // newer ES: [[Writable]]: true, [[Enumerable]]: true, [[Configurable]]: true
                 // ES2: { DontEnum }
