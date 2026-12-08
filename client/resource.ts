@@ -151,6 +151,13 @@ class CacheMap {
             return false;
         }
     }
+
+    public clear(): void {
+        for (const key of [...this.cachedRemoteResources.keys()]) {
+            this.delete(key);
+        }
+        this.sizeBytes = 0;
+    }
 }
 
 function fromBase64(input: string): Uint8Array<ArrayBuffer> {
@@ -772,7 +779,7 @@ export class Resources {
         const requests2: RemoteResourceRequest[] = [];
         this.remoteResourceRequests.set(full, requests2);
         this.indicator?.setNetworkingGetStatus(true);
-        let response: Uint8Array | undefined;
+        let response: Uint8Array<ArrayBuffer> | undefined;
         let headers: Headers | undefined;
         try {
             const res = await this.ip.get(full);
@@ -977,10 +984,9 @@ export class Resources {
             this.revokeCachedComponent(comp);
         }
         for (const comp of locked) {
-            this.revokeCachedComponent(comp);
-        }
-        for (const file of this.cachedRemoteResources.values()) {
-            this.revokeCachedFile(file);
+            for (const mod of comp.modules.values()) {
+                this.revokeCachedModule(comp.componentId, mod);
+            }
         }
         this.cachedRemoteResources.clear();
     }
