@@ -833,13 +833,19 @@ export function loadDRCS(drcs: Uint8Array<ArrayBuffer>, filterId?: number): DRCS
             const mode = b & 15;
             // charCode1 - 0x20, charCode2 - 0x20でJISの区点
             // これに0xA0を足すとEUC-JP
+            // modeは1のみが運用される
             if (mode === 0 || mode === 1) {
-                const headerBytes = mode === 0 ? 2 : 3;
-                if (off + headerBytes > drcs.length) {
+                // mode 0, 1ともにdepth, width, heightを持つ (2階調のときdepthは0)
+                if (off + 3 > drcs.length) {
                     break;
                 }
-                // mode === 0 (1ビット単色) は depth フィールドなし
-                const depth = mode === 0 ? 0 : drcs[off++];
+                // depthは2のみが運用される(4階調)
+                const depth = drcs[off++];
+                // 以下のフォントサイズのみが運用される (STD-B24 第二分冊 第二編 付属3 4.6.10 表4-10参照)
+                // 丸ゴシック(1) 16px, 20px, 24px, 30px, 36px
+                // 太丸ゴシック(3) 30px
+                // 角ゴシック(2) 20px, 24px
+                // DRCSは全角のみが運用される
                 const width = drcs[off++];
                 const height = drcs[off++];
                 const depthBits = Math.ceil(Math.log2(depth + 2));
