@@ -2,7 +2,28 @@ import { TSReader } from "arib-mmt-tlv-ts/ts/reader.js";
 import { decodeSIText } from "arib-mmt-tlv-ts/ts/si-text-decoder.js";
 import { bcdTimeToSeconds, mjdBCDToUnixEpoch } from "arib-mmt-tlv-ts/utils.js";
 import { PESReader } from "arib-mmt-tlv-ts/ts/pes-reader.js";
-import { unzlibSync } from "fflate";
+import { Unzlib } from "fflate";
+
+const MAX_MODULE_SIZE = 16 * 1024 * 1024;
+const MAX_MODULE_BLOCKS = 65536;
+
+function safeUnzlib(data: Uint8Array, maxSize: number): Uint8Array | null {
+    const chunks: Uint8Array[] = [];
+    let totalSize = 0;
+    try {
+        const inflater = new Unzlib((chunk) => {
+            totalSize += chunk.length;
+            if (totalSize > maxSize) {
+                throw new Error("Decompressed module exceeds size limit");
+            }
+            chunks.push(chunk);
+        });
+        inflater.push(data, true);
+    } catch {
+        return null;
+    }
+    return concatBuffers(chunks);
+}
 import { EntityParser, type MediaType, parseMediaType, entityHeaderToString, parseMediaTypeFromString } from "./entity_parser";
 import * as wsApi from "./ws_api";
 import type { ComponentPMT, AdditionalAribBXMLInfo } from "./ws_api";
@@ -162,9 +183,9 @@ export function decodeTS(options: DecodeTSOptions) {
             pat.set(program.programMapPID, program.programNumber);
             serviceId ??= program.programNumber;
         }
-        if (pat.size !== pidToProgramNumber.size || [...pidToProgramNumber.keys()].some((x) => !pat.has(x))) {
+        if (pat.size !== pidToProgramNumber.size || [...pidToProgramNumber].some(([k, v]) => pat.get(k) !== v)) {
             console.log("PAT changed", pat);
-            if (specifiedServiceId != null && pat.size !== 1) {
+            if (specifiedServiceId == null && pat.size !== 1) {
                 console.warn("multiplexed!");
             }
             pmtRetrieved = false;
@@ -225,6 +246,21 @@ export function decodeTS(options: DecodeTSOptions) {
             };
             ptc.set(pid, componentPMT);
             ctp.set(componentPMT.componentId, componentPMT);
+        }
+        for (const oldPesPid of privatePesReaders.keys()) {
+            if (!privatePes.has(oldPesPid)) {
+                privatePesReaders.delete(oldPesPid);
+            }
+        }
+        for (const oldCompId of downloadComponents.keys()) {
+            if (!ctp.has(oldCompId)) {
+                downloadComponents.delete(oldCompId);
+            }
+        }
+        for (const oldCompId of cachedComponents.keys()) {
+            if (!ctp.has(oldCompId)) {
+                cachedComponents.delete(oldCompId);
+            }
         }
         updateProgramInfo({
             serviceId,
@@ -410,7 +446,7 @@ export function decodeTS(options: DecodeTSOptions) {
         }
         const shortEventDescriptor = service.descriptors.find((desc) => desc.tag === "shortEvent");
         const eventName = shortEventDescriptor == null ? null : decodeSIText(shortEventDescriptor.eventName);
-        const networkId = section.transmissionInfoDescriptors.find((desc) => desc.tag === "networkIdentification")?.networkId;
+        const networkId = section.transmissionInfoDescriptors.find((desc) => desc.tag === "networkIdentification")?.networkId ?? null;
         let transportStreamId: number | null = null;
         let eventId: number | null = null;
         let durationSeconds: number | null = null;
@@ -496,6 +532,9 @@ export function decodeTS(options: DecodeTSOptions) {
             // console.log(`componentId: ${componentId.toString(16).padStart(2, "0")} downloadId: ${downloadId}`)
             // blockSizeは常に4066
             const blockSize = section.blockSize;
+            if (blockSize === 0) {
+                return;
+            }
             // windowSize, ackPeriod, tCDownloadWindowは常に0
             // privateDataは運用しない
             // 0<=numberOfModules<=64で運用
@@ -505,12 +544,16 @@ export function decodeTS(options: DecodeTSOptions) {
                 const moduleId = module.moduleId;
                 const moduleVersion = module.moduleVersion;
                 const moduleSize = module.moduleSize;
+                const blockCount = Math.ceil(moduleSize / blockSize);
+                if (moduleSize > MAX_MODULE_SIZE || blockCount > MAX_MODULE_BLOCKS) {
+                    continue;
+                }
                 const moduleInfo: DownloadModuleInfo = {
                     compressionType: CompressionType.None,
                     moduleId,
                     moduleVersion,
                     moduleSize,
-                    blocks: new Array(Math.ceil(moduleSize / blockSize)),
+                    blocks: new Array(blockCount),
                     downloadedBlockCount: 0,
                     dataEventId: dataEventId,
                 };
@@ -608,7 +651,16 @@ export function decodeTS(options: DecodeTSOptions) {
                     return;
                 }
                 if (moduleInfo.compressionType === CompressionType.Zlib) {
-                    moduleData = unzlibSync(moduleData);
+                    if (moduleInfo.originalSize != null && moduleInfo.originalSize > MAX_MODULE_SIZE) {
+                        console.error("compressed module originalSize exceeds limit", moduleInfo.originalSize);
+                        return;
+                    }
+                    const decompressed = safeUnzlib(moduleData, MAX_MODULE_SIZE);
+                    if (decompressed == null) {
+                        console.error("failed to decompress module");
+                        return;
+                    }
+                    moduleData = decompressed;
                 }
                 const mediaType = moduleInfo.contentType == null ? null : parseMediaTypeFromString(moduleInfo.contentType).mediaType;
                 // console.info(`component ${componentId.toString(16).padStart(2, "0")} module ${moduleId.toString(16).padStart(4, "0")}updated`);
@@ -738,7 +790,10 @@ export function decodeTS(options: DecodeTSOptions) {
     return reader;
 }
 
-function decodeAdditionalAribBXMLInfo(additional_data_component_info: Uint8Array): AdditionalAribBXMLInfo {
+function decodeAdditionalAribBXMLInfo(additional_data_component_info: Uint8Array): AdditionalAribBXMLInfo | undefined {
+    if (additional_data_component_info.length < 1) {
+        return undefined;
+    }
     let off = 0;
     // 地上波についてはTR-B14 第二分冊 2.1.4 表2-3を参照
     // BSについてはTR-B15 第一分冊 5.1.5 表5-4を参照
@@ -770,6 +825,9 @@ function decodeAdditionalAribBXMLInfo(additional_data_component_info: Uint8Array
         // 1111: 指定しない (Cプロファイルでのみ運用)
         const document_resolution = ((additional_data_component_info[off] & 0b00001111) >> 0) & 0b1111;
         off++;
+        if (off >= additional_data_component_info.length) {
+            return bxmlInfo;
+        }
         // 0のみが運用される
         const use_xml = ((additional_data_component_info[off] & 0b10000000) >> 7) & 0b1;
         // 地上波, CSでは0のみが運用される
@@ -795,6 +853,9 @@ function decodeAdditionalAribBXMLInfo(additional_data_component_info: Uint8Array
         // CSではbml_major_versionは2
         // 地上波ではbml_major_versionは3
         if (default_version_flag === 0) {
+            if (off + 4 > additional_data_component_info.length) {
+                return bxmlInfo;
+            }
             let bml_major_version = additional_data_component_info[off] << 8;
             off++;
             bml_major_version |= additional_data_component_info[off];
@@ -807,6 +868,9 @@ function decodeAdditionalAribBXMLInfo(additional_data_component_info: Uint8Array
             off++;
             // 運用されない
             if (use_xml == 1) {
+                if (off + 4 > additional_data_component_info.length) {
+                    return bxmlInfo;
+                }
                 let bxml_major_version = additional_data_component_info[off] << 8;
                 off++;
                 bxml_major_version |= additional_data_component_info[off];
@@ -824,6 +888,9 @@ function decodeAdditionalAribBXMLInfo(additional_data_component_info: Uint8Array
         off++;
     }
     if (transmission_format === 0) {
+        if (off + 2 > additional_data_component_info.length) {
+            return bxmlInfo;
+        }
         // additional_arib_carousel_info (STD-B24 第三分冊 第三編 C.1)
         // 常に0xF
         const data_event_id = ((additional_data_component_info[off] & 0b11110000) >> 4) & 0b1111;
@@ -855,7 +922,7 @@ function decodeAdditionalAribBXMLInfo(additional_data_component_info: Uint8Array
 
 function decodePES(pes: Uint8Array): wsApi.PESMessage | null {
     let pos = 0;
-    if (pes.length < 5) {
+    if (pes.length < 6) {
         return null;
     }
     if (pes[0] !== 0 || pes[1] !== 0 || pes[2] !== 1) {
@@ -875,6 +942,9 @@ function decodePES(pes: Uint8Array): wsApi.PESMessage | null {
         };
     }
     if (streamId === 0xBE) {
+        return null;
+    }
+    if (pes.length < 9) {
         return null;
     }
     if ((pes[pos] >> 6) !== 0b10) {
@@ -899,6 +969,9 @@ function decodePES(pes: Uint8Array): wsApi.PESMessage | null {
     const dataPos = pos + pesHeaderLength;
     let pts: number | undefined;
     if (ptsDTSIndicator === 0b10 || ptsDTSIndicator === 0b11) {
+        if (pesHeaderLength < 5 || pos + 5 > pes.length) {
+            return null;
+        }
         const pts3230 = (pes[pos] >> 1) & 0b111;
         pos++;
         const pts2915 = view.getUint16(pos) >> 1;
