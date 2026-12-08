@@ -57,7 +57,13 @@ export function bmlToXHTMLFXP(data: string, cProfile: boolean): string {
     const parser = new XMLParser(opts);
     const parsed = parser.parse(data);
     const bmlRoot = findXmlNode(parsed, "bml")[0] ?? findXmlNode(parsed, "html")[0];
+    if (bmlRoot == null) {
+        return "";
+    }
     const htmlChildren = bmlRoot["bml"] ?? bmlRoot["html"];
+    if (htmlChildren == null) {
+        return "";
+    }
     visitXmlNodes(bmlRoot, (node) => {
         const children = getXmlChildren(node);
         const nodeName = getXmlNodeName(node);
@@ -109,6 +115,8 @@ export function bmlToXHTMLFXP(data: string, cProfile: boolean): string {
             renameXmlNode(node, "arib-style");
         } else if (nodeName == "link") {
             renameXmlNode(node, "arib-link");
+        } else if (nodeName == "iframe" || nodeName == "embed") {
+            renameXmlNode(node, "arib-" + nodeName);
         }
         if (nodeName === "a" && node[":@"] != null) {
             if (node[":@"]["@_href"] != null) {
@@ -142,18 +150,25 @@ export function bmlToXHTMLFXP(data: string, cProfile: boolean): string {
             node[":@"]["@_arib-src"] = node[":@"]["@_src"];
             delete node[":@"]["@_src"];
         }
-        if (node[":@"] && node[":@"]["@_onload"]) {
-            if (node[":@"] && node[":@"]["@_onload"]) {
-                const data = node[":@"]["@_onload"];
-                node[":@"]["@_arib-onload"] = data;
-                delete node[":@"]["@_onload"];
-            }
-        }
-        if (node[":@"] && node[":@"]["@_onunload"]) {
-            if (node[":@"] && node[":@"]["@_onunload"]) {
-                const data = node[":@"]["@_onunload"];
-                node[":@"]["@_arib-onunload"] = data;
-                delete node[":@"]["@_onunload"];
+        if (node[":@"] != null) {
+            const bmlEventAttributes = new Set([
+                "onload", "onunload", "onclick", "onfocus", "onblur", "onkeydown", "onkeyup", "onchange",
+            ]);
+            for (const attr of Object.getOwnPropertyNames(node[":@"])) {
+                if (!attr.startsWith("@_")) {
+                    continue;
+                }
+                const lowerName = attr.substring(2).toLowerCase();
+                if (lowerName === "onoccur") {
+                    continue;
+                }
+                if (lowerName.startsWith("on")) {
+                    const value = node[":@"][attr];
+                    delete node[":@"][attr];
+                    if (bmlEventAttributes.has(lowerName)) {
+                        node[":@"]["@_arib-" + lowerName] = value;
+                    }
+                }
             }
         }
     });

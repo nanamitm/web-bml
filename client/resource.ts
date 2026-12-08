@@ -947,20 +947,38 @@ export class Resources {
         if (this.baseURIDirectory == null) {
             return false;
         }
-        const base = uriToBaseURIDirectory(this.activeDocument?.startsWith("http://") || this.activeDocument?.startsWith("https://") ? new URL(url, this.activeDocument).toString() : url);
-        return base.startsWith(this.baseURIDirectory);
+        try {
+            const resolved = this.activeDocument?.startsWith("http://") || this.activeDocument?.startsWith("https://")
+                ? new URL(url, this.activeDocument).toString()
+                : url;
+            const base = uriToBaseURIDirectory(resolved);
+            if (base == null) {
+                return false;
+            }
+            return base.startsWith(this.baseURIDirectory);
+        } catch {
+            return false;
+        }
     }
 }
 
-function uriToBaseURIDirectory(uri: string): string {
-    const url = new URL(uri);
-    // host: ポート番号含む
-    // hostname: 含まない
-    const hostname = url.hostname.toLowerCase();
+function uriToBaseURIDirectory(uri: string): string | null {
+    let url: URL;
+    try {
+        url = new URL(uri);
+    } catch {
+        return null;
+    }
+    if (url.protocol !== "http:" && url.protocol !== "https:") {
+        return null;
+    }
+    const host = url.host.toLowerCase();
     let pathname = url.pathname;
     const lastSlash = pathname.lastIndexOf("/");
-    if (lastSlash !== -1 && lastSlash !== pathname.length - 1) {
-        pathname = pathname.substring(0, lastSlash);
+    if (lastSlash !== -1) {
+        pathname = pathname.substring(0, lastSlash + 1);
+    } else {
+        pathname = "/";
     }
     // ASCIIの範囲のURLエンコードをデコード
     pathname = pathname.replace(/%([0-9A-Fa-f]{2})/g, (e, hex: string) => {
@@ -971,5 +989,8 @@ function uriToBaseURIDirectory(uri: string): string {
             return e;
         }
     });
-    return hostname + pathname;
+    if (!pathname.endsWith("/")) {
+        pathname += "/";
+    }
+    return `${url.protocol}//${host}${pathname}`;
 }
