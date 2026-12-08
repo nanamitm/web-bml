@@ -379,7 +379,7 @@ export namespace BML {
                         char.textContent = match[0];
                         const drcs = this.ownerDocument.internalGetDRCS(computedStyle.fontFamily, fontSize, match[0]);
                         if (drcs != null) {
-                            let [gray2, gray1] = computedStyle.getPropertyValue("--grayscale-color-index").split(" ").map(v => parseInt(v));
+                            let [gray2, gray1] = computedStyle.getPropertyValue("--grayscale-color-index").trim().split(/\s+/).map(v => parseInt(v, 10));
                             if (!Number.isSafeInteger(gray1) || gray1 < 0 || gray1 > 255) {
                                 gray1 = 8;
                             }
@@ -465,7 +465,7 @@ export namespace BML {
                 if (jis >= 0x7721 && jis <= 0x787e) {
                     const drcs = this.ownerDocument.internalGetDRCS(computedStyle.fontFamily, fontSize, c);
                     if (drcs != null) {
-                        let [gray2, gray1] = computedStyle.getPropertyValue("--grayscale-color-index").split(" ").map(v => parseInt(v));
+                        let [gray2, gray1] = computedStyle.getPropertyValue("--grayscale-color-index").trim().split(/\s+/).map(v => parseInt(v, 10));
                         if (!Number.isSafeInteger(gray1) || gray1 < 0 || gray1 > 255) {
                             gray1 = 8;
                         }
@@ -992,7 +992,7 @@ export namespace BML {
                 maxLength,
                 value: this.value,
                 inputMode: this.type === "password" ? "password" : "text",
-                multiline: true,
+                multiline: false,
                 callback: (value) => {
                     value = getTextDecoder(this.ownerDocument.resources.profile)(getTextEncoder(this.ownerDocument.resources.profile)(value));
                     value = value.replace(/[\n\r]/g, "").substring(0, maxLength);
@@ -1275,15 +1275,19 @@ export namespace BML {
                     if (imageUrl == null) {
                         try {
                             const bt601 = await globalThis.createImageBitmap(new Blob([fetched.data]));
-                            imageUrl = await convertJPEG(bt601);
-                            if (this.version !== version) {
-                                return;
+                            try {
+                                imageUrl = await convertJPEG(bt601);
+                            } finally {
+                                bt601.close();
                             }
                         } catch {
                             this.delete();
                             return;
                         }
                         fetched.blobUrl.set("BT.709", imageUrl);
+                        if (this.version !== version) {
+                            return;
+                        }
                     }
                 } else if (aribType?.toLowerCase() === "image/gif") {
                     imageUrl = { blobUrl: this.ownerDocument.resources.getCachedFileBlobUrl(fetched) };
@@ -1389,8 +1393,11 @@ export namespace BML {
                         const timing = this.effect.getTiming();
                         const duration = Number(timing.duration);
                         const keyframes = this.effect.getKeyframes();
-                        const keyframe = keyframes[Math.max(0, Math.min(value, keyframes.length - 1))];
-                        this.effect.updateTiming({ delay: -(keyframe.computedOffset * duration) });
+                        if (keyframes.length > 0) {
+                            const idx = Math.max(0, Math.min(Math.trunc(value), keyframes.length - 1));
+                            const keyframe = keyframes[idx];
+                            this.effect.updateTiming({ delay: -(keyframe.computedOffset * duration) });
+                        }
                     }
                 }
             } else {
@@ -1403,7 +1410,7 @@ export namespace BML {
 
         static offsetToFrame(keyframes: ComputedKeyframe[], offset: number): number {
             // offset順でソートされていると仮定
-            for (let i = 0; i < keyframes.length; i++) {
+            for (let i = keyframes.length - 1; i >= 0; i--) {
                 if (keyframes[i].computedOffset <= offset) {
                     return i;
                 }
@@ -1430,6 +1437,7 @@ export namespace BML {
         }
 
         private audioBufferSourceNode?: AudioBufferSourceNode;
+        private audioVersion = 0;
         // STD-B24 第二分冊 (2/2) 付属2 4.8.5.3
         // MNG
         // stop以外の時にdataを変更できない
@@ -1438,8 +1446,13 @@ export namespace BML {
             const type = this.type.toLowerCase();
             if (type === "audio/x-arib-aiff") {
                 if (value === "play") {
+                    const audioVersion = ++this.audioVersion;
                     this.audioBufferSourceNode?.stop();
+                    this.audioBufferSourceNode = undefined;
                     this.ownerDocument.resources.fetchResourceAsync(this.data).then(x => {
+                        if (this.audioVersion !== audioVersion) {
+                            return;
+                        }
                         const data = x?.data;
                         if (data == null) {
                             return;
@@ -1456,6 +1469,7 @@ export namespace BML {
                         }
                     });
                 } else if (value === "stop") {
+                    this.audioVersion++;
                     this.audioBufferSourceNode?.stop();
                     this.audioBufferSourceNode = undefined;
                     this.node.setAttribute("streamstatus", "stop");
@@ -1486,7 +1500,9 @@ export namespace BML {
                     // play=>pause どのフレームを表示するかは受信機依存 streampositionはそのフレームに設定される 繰り返し回数はリセット
                     this.animation.pause();
                     const duration = Number(this.effect.getTiming().duration);
-                    this.streamPosition = BMLObjectElement.offsetToFrame(this.effect.getKeyframes(), ((Number(this.animation.currentTime!) - Number(this.animation.startTime!)) % duration) / duration);
+                    const currentTime = Number(this.animation.currentTime ?? 0);
+                    const offset = duration > 0 ? (((currentTime % duration) + duration) % duration) / duration : 0;
+                    this.streamPosition = BMLObjectElement.offsetToFrame(this.effect.getKeyframes(), offset);
                 } else if (prevStatus === "stop") {
                     // stop=>pause 0フレーム目が表示される
                     this.streamPosition = 0;
@@ -1579,15 +1595,19 @@ export namespace BML {
                     if (imageUrl == null) {
                         try {
                             const bt601 = await globalThis.createImageBitmap(new Blob([fetched.data]));
-                            imageUrl = await convertJPEG(bt601);
-                            if (this.version !== version) {
-                                return;
+                            try {
+                                imageUrl = await convertJPEG(bt601);
+                            } finally {
+                                bt601.close();
                             }
                         } catch {
                             this.node.src = "";
                             return;
                         }
                         fetched.blobUrl.set("BT.709", imageUrl);
+                        if (this.version !== version) {
+                            return;
+                        }
                     }
                 } else if (isGIF) {
                     imageUrl = { blobUrl: this.ownerDocument.resources.getCachedFileBlobUrl(fetched) };
@@ -1644,7 +1664,7 @@ export namespace BML {
         }
         public set invisible(v: boolean) {
             v = Boolean(v);
-            if (this.ownerDocument.currentFocus instanceof HTMLInputElement && !v) {
+            if (this.ownerDocument.currentFocus instanceof HTMLInputElement && v) {
                 this.ownerDocument.inputApplication?.cancel("invisible");
             }
             if (v) {
