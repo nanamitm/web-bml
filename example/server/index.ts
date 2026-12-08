@@ -199,7 +199,7 @@ router.get("/KosugiMaru-Bold.woff2", async ctx => {
 });
 // モトヤシーダ
 router.get("/Kosugi-Regular.woff2", async ctx => {
-    const path = require.resolve("web-bml-fonts/KosugiMaru-Regular.woff2");
+    const path = require.resolve("web-bml-fonts/Kosugi-Regular.woff2");
     const stat = await fsAsync.stat(path);
     ctx.response.length = stat.size;
     ctx.body = fs.createReadStream(path);
@@ -254,8 +254,9 @@ router.post(/^\/api\/post\/(?<url>https?:\/\/.+)$/, async ctx => {
         ctx.status = 400;
         return;
     }
-    const body = await streamToBuffer(ctx.req);
-    if (body.byteLength > 4096 + "Denbun=".length) {
+    const maxBodyLength = 4096 + "Denbun=".length;
+    const body = await streamToBuffer(ctx.req, maxBodyLength);
+    if (body == null) {
         ctx.status = 413;
         return;
     }
@@ -411,7 +412,15 @@ function addProgramIdArgument(args: string[], serviceId?: number): string[] {
         return args;
     }
     const newArgs = args.slice();
-    newArgs[newArgs.indexOf("-map") + 1] = `0:p:${serviceId}`;
+    const mapIndex = newArgs.indexOf("-map");
+    if (mapIndex !== -1 && mapIndex + 1 < newArgs.length) {
+        newArgs[mapIndex + 1] = `0:p:${serviceId}`;
+    } else {
+        const inputIndex = newArgs.indexOf("-i");
+        if (inputIndex !== -1 && inputIndex + 2 <= newArgs.length) {
+            newArgs.splice(inputIndex + 2, 0, "-map", `0:p:${serviceId}`);
+        }
+    }
     return newArgs;
 }
 
@@ -559,13 +568,20 @@ router.get("/streams/:id.null", async (ctx) => {
 });
 
 async function streamToString(stream: stream.Readable): Promise<string> {
-    return (await streamToBuffer(stream)).toString("utf-8");
+    return ((await streamToBuffer(stream)) ?? Buffer.alloc(0)).toString("utf-8");
 }
 
-async function streamToBuffer(stream: stream.Readable): Promise<Buffer> {
+async function streamToBuffer(stream: stream.Readable, maxBytes?: number): Promise<Buffer | null> {
     const chunks: Buffer[] = [];
+    let total = 0;
     for await (const chunk of stream) {
-        chunks.push(Buffer.from(chunk));
+        const buf = Buffer.from(chunk);
+        total += buf.byteLength;
+        if (maxBytes != null && total > maxBytes) {
+            stream.destroy();
+            return null;
+        }
+        chunks.push(buf);
     }
     return Buffer.concat(chunks);
 }
@@ -628,7 +644,15 @@ router.get('/api/ws', async (ctx) => {
     let serviceId: number | undefined;
     let seek: number | undefined;
     // とりあえず手動validate
-    const query: any = typeof ctx.query.param === "string" ? (JSON.parse(ctx.query.param) ?? {}) : {};
+    let query: any = {};
+    if (typeof ctx.query.param === "string") {
+        try {
+            query = JSON.parse(ctx.query.param) ?? {};
+        } catch {
+            ctx.status = 400;
+            return;
+        }
+    }
     if (typeof query.demultiplexServiceId == "number") {
         serviceId = (query as wsApi.Param).demultiplexServiceId;
     }
@@ -724,7 +748,11 @@ router.get('/api/ws', async (ctx) => {
     });
 
     ws.on("message", (message) => {
-        const _ = JSON.parse(message.toString("utf-8")) as wsApi.RequestMessage;
+        try {
+            const _ = JSON.parse(message.toString("utf-8")) as wsApi.RequestMessage;
+        } catch (err) {
+            console.error("invalid ws message", err);
+        }
     });
 
     unicast(ws, {
