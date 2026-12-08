@@ -49,6 +49,9 @@ export function prepareTRNS(clut: number[][]): Uint8Array<ArrayBuffer> {
 }
 
 function replacePLTE(png: Uint8Array<ArrayBuffer>, plte: Uint8Array, trns: Uint8Array): Uint8Array<ArrayBuffer> {
+    if (png.byteLength < 8) {
+        return png;
+    }
     const output = new Uint8Array(png.length + plte.length + trns.length);
     let inOff = 0, outOff = 0;
     const view = new DataView(png.buffer, png.byteOffset, png.byteLength);
@@ -56,26 +59,38 @@ function replacePLTE(png: Uint8Array<ArrayBuffer>, plte: Uint8Array, trns: Uint8
     output.set(png.subarray(inOff, inOff + 8), outOff);
     inOff += 8;
     outOff += 8;
-    while (inOff < png.byteLength) {
+    let paletteInserted = false;
+    while (inOff + 12 <= png.byteLength) {
         let chunkLength = view.getUint32(inOff);
+        const totalChunkLen = chunkLength + 12;
+        if (inOff + totalChunkLen > png.byteLength) {
+            return png;
+        }
         let chunkType = String.fromCharCode(...png.subarray(inOff + 4, inOff + 8));
         if (chunkType === "PLTE" || chunkType == "tRNS") {
             // PLTEとtRNSは削除
         } else {
-            output.set(png.subarray(inOff, inOff + chunkLength + 4 + 4 + 4), outOff);
-            outOff += chunkLength + 4 + 4 + 4;
-            if (chunkType === "IHDR") {
+            if (outOff + totalChunkLen > output.length) {
+                return png;
+            }
+            output.set(png.subarray(inOff, inOff + totalChunkLen), outOff);
+            outOff += totalChunkLen;
+            if (chunkType === "IHDR" && !paletteInserted) {
                 // type = 3 (パレット) 以外は運用されない
-                if (png[inOff + 0x11] != 3) {
+                if (chunkLength < 10 || png[inOff + 0x11] != 3) {
+                    return png;
+                }
+                if (outOff + plte.byteLength + trns.byteLength > output.length) {
                     return png;
                 }
                 output.set(plte, outOff);
                 outOff += plte.byteLength;
                 output.set(trns, outOff);
                 outOff += trns.byteLength;
+                paletteInserted = true;
             }
         }
-        inOff += chunkLength + 4 + 4 + 4;
+        inOff += totalChunkLen;
     }
     return output.subarray(0, outOff);
 }

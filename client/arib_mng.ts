@@ -47,8 +47,12 @@ export function aribMNGToCSSAnimation(mngData: Uint8Array<ArrayBuffer>, clut: nu
     const trns = prepareTRNS(clut);
     // 臼NG\r\n\x1a\n
     const pngSignature = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-    let inOff = 0;
-    inOff += 8;
+    const mngSignature = [0x8a, 0x4d, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+    const iendChunk = new Uint8Array([0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82]);
+    if (mng.byteLength < 8 || mngSignature.some((b, i) => mngData[i] !== b)) {
+        return null;
+    }
+    let inOff = 8;
     let mhdr: MHDR | undefined;
     let term: TERM | undefined;
     let fram: FRAM = {
@@ -64,12 +68,15 @@ export function aribMNGToCSSAnimation(mngData: Uint8Array<ArrayBuffer>, clut: nu
     };
     let ihdr: Uint8Array<ArrayBuffer> | undefined;
     let animationLength = 0;
-    while (inOff < mng.byteLength) {
+    while (inOff + 12 <= mng.byteLength) {
         let chunkLength = mng.getUint32(inOff);
+        if (inOff + 12 + chunkLength > mng.byteLength) {
+            break;
+        }
         let chunkType = String.fromCharCode(...mngData.subarray(inOff + 4, inOff + 8));
         if (chunkType === "PLTE" || chunkType == "tRNS") {
             // PLTEとtRNSは削除
-        } else if (chunkType === "MHDR") {
+        } else if (chunkType === "MHDR" && chunkLength >= 28) {
             mhdr = {
                 frameWidth: mng.getUint32(inOff + 8 + 0),
                 frameHeight: mng.getUint32(inOff + 8 + 4),
@@ -80,14 +87,14 @@ export function aribMNGToCSSAnimation(mngData: Uint8Array<ArrayBuffer>, clut: nu
                 simplicityProfile: mng.getUint32(inOff + 8 + 24), // 0に固定
             };
         } else if (chunkType === "MEND") {
-        } else if (chunkType === "TERM") {
+        } else if (chunkType === "TERM" && chunkLength >= 10) {
             term = {
                 terminationAction: mng.getUint8(inOff + 8 + 0), // 3に固定
                 actionAfterIterations: mng.getUint8(inOff + 8 + 1), // 0に固定
                 delay: mng.getUint32(inOff + 8 + 2), // 0に固定
                 iterationMax: mng.getUint32(inOff + 8 + 6),
             };
-        } else if (chunkType === "FRAM") {
+        } else if (chunkType === "FRAM" && chunkLength >= 1) {
             let framingMode = mng.getUint8(inOff + 8 + 0); // 0, 1, 3
             if (framingMode !== 0) {
                 fram.framingMode = framingMode;
@@ -103,20 +110,20 @@ export function aribMNGToCSSAnimation(mngData: Uint8Array<ArrayBuffer>, clut: nu
                     fram.interframeDelay = interframeDelay;
                 }
             }
-        } else if (chunkType === "DEFI") {
+        } else if (chunkType === "DEFI" && chunkLength >= 12) {
             defi = {
                 objectId: mng.getUint16(inOff + 8 + 0), // 0に固定
                 doNotShowFlag: mng.getUint8(inOff + 8 + 2), // 0に固定
                 concreteFlag: mng.getUint8(inOff + 8 + 3), // 0に固定
-                xLocation: mng.getUint32(inOff + 8 + 4),
-                yLocation: mng.getUint32(inOff + 8 + 8),
+                xLocation: mng.getInt32(inOff + 8 + 4),
+                yLocation: mng.getInt32(inOff + 8 + 8),
             };
         } else if (chunkType === "IHDR") {
             ihdr = mngData.subarray(inOff, inOff + chunkLength + 4 + 4 + 4);
         } else if (chunkType === "IDAT") {
             if (ihdr != null) {
                 const idat = mngData.subarray(inOff, inOff + chunkLength + 4 + 4 + 4);
-                const frameImage = new Blob([pngSignature, ihdr, plte, trns, idat], { type: "image/png" });
+                const frameImage = new Blob([pngSignature, ihdr, plte, trns, idat, iendChunk], { type: "image/png" });
                 const image = URL.createObjectURL(frameImage);
 
                 // 初回アニメーションのフレーム遷移時に一瞬何も表示されなくなりちらつきが発生してしまうためとりあえずあらかじめ画像を読んでデコードされることを期待しておく
@@ -137,6 +144,12 @@ export function aribMNGToCSSAnimation(mngData: Uint8Array<ArrayBuffer>, clut: nu
         } else {
         }
         inOff += chunkLength + 4 + 4 + 4;
+    }
+    if (mhdr == null || mhdr.ticksPerSecond === 0 || animationLength === 0) {
+        for (const frame of frames) {
+            URL.revokeObjectURL(frame.image);
+        }
+        return null;
     }
     const keyframes: Keyframe[] = [];
     const backgroundImage: string[] = [];
@@ -166,9 +179,6 @@ export function aribMNGToCSSAnimation(mngData: Uint8Array<ArrayBuffer>, clut: nu
         options.iterations = term.iterationMax;
     } else {
         options.iterations = Infinity;
-    }
-    if (mhdr == null) {
-        return null;
     }
     options.duration = (1000 * animationLength) / mhdr.ticksPerSecond;
     options.fill = "forwards";

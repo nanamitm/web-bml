@@ -50,16 +50,22 @@ enum SearchOperator {
 }
 
 function readBits(posBits: number, bits: number, buffer: Uint8Array): [value: number, posBits: number] {
+    if (posBits < 0 || bits < 0 || posBits + bits > buffer.length * 8) {
+        throw new RangeError("readBits out of range");
+    }
     let value = 0;
     for (let i = 0; i < bits; i++) {
         value <<= 1;
         value |= (buffer[posBits >> 3] & (1 << (7 - (posBits & 7)))) ? 1 : 0;
         posBits++;
     }
-    return [value, posBits];
+    return [value >>> 0, posBits];
 }
 
 function writeBits(posBits: number, bits: number, buffer: Uint8Array, value: number): number {
+    if (posBits < 0 || bits < 0 || posBits + bits > buffer.length * 8) {
+        throw new RangeError("writeBits out of range");
+    }
     for (let i = bits - 1; i >= 0; i--) {
         const b = 1 << (7 - (posBits & 7));
         buffer[posBits >> 3] &= ~b;
@@ -529,10 +535,10 @@ export class BinaryTable {
                         result = !!((column ^ Number(compared)) & fieldBitMask);
                         break;
                     case SearchOperator.Nand: // ~&
-                        result = !!((~column & Number(compared)) & fieldBitMask);
+                        result = !!(~(column & Number(compared)) & fieldBitMask);
                         break;
                     case SearchOperator.Nor: // ~|
-                        result = !!((~column | Number(compared)) & fieldBitMask);
+                        result = !!(~(column | Number(compared)) & fieldBitMask);
                         break;
                     case SearchOperator.Nxor: // ~^
                         result = !!((~column ^ Number(compared)) & fieldBitMask);

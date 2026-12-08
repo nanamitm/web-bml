@@ -26,7 +26,7 @@ export function eucJPFromCharCode(...codes: number[]): string {
             if (code2 >= 0xa1 && code2 <= 0xfe) {
                 const j = jisToUnicodeMap[(code1 - 0xa1) * 94 + code2 - 0xa1];
                 if (typeof j === "number") {
-                    return [j];
+                    return [j >= 0 ? j : 0xfffd];
                 }
                 return j;
             }
@@ -52,9 +52,11 @@ export function shiftJISFromCharCode(...codes: number[]): string {
         const code2 = (code >> 8) & 0xff;
         const code1 = code & 0xff;
         if (code2 !== 0) {
-            return [decodeShiftJIS(new Uint8Array([code2, code1])).charCodeAt(0)];
+            const decoded = decodeShiftJIS(new Uint8Array([code2, code1]));
+            return Array.from({ length: decoded.length }, (_, i) => decoded.charCodeAt(i));
         } else if (code >= 0x80) {
-            return [decodeShiftJIS(new Uint8Array([code])).charCodeAt(0)];
+            const decoded = decodeShiftJIS(new Uint8Array([code]));
+            return Array.from({ length: decoded.length }, (_, i) => decoded.charCodeAt(i));
         } else {
             return [code];
         }

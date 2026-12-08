@@ -75,7 +75,7 @@ export class BinaryWriter {
         if (this.offset + 3 >= this.buffer.byteLength) {
             this.extend(3);
         }
-        this.view.setUint8(this.offset, (value >> 8) & 0xff);
+        this.view.setUint8(this.offset, (value >>> 16) & 0xff);
         this.view.setUint16(this.offset + 1, value & 0xffff);
         this.offset += 3;
         this.size = Math.max(this.offset, this.size);
@@ -276,22 +276,24 @@ function writeCMAP(glyphs: DRCSGlyphs[], writer: BinaryWriter) {
     writer.writeUInt16BE(entrySelector);
     // rangeShift
     writer.writeUInt16BE(segCount * 2 - searchRange);
+    const sortedEntries = glyphs.map((g, idx) => ({ code: map(g.ku, g.ten), glyphId: idx + 1 }))
+        .sort((a, b) => a.code - b.code);
     // endCode
-    for (let i = 0; i < glyphs.length; i++) {
-        writer.writeUInt16BE(map(glyphs[i].ku, glyphs[i].ten));
+    for (const entry of sortedEntries) {
+        writer.writeUInt16BE(entry.code);
     }
     // endCode
     writer.writeUInt16BE(0xffff);
     writer.writeUInt16BE(0); // reserved
     // startCode
-    for (let i = 0; i < glyphs.length; i++) {
-        writer.writeUInt16BE(map(glyphs[i].ku, glyphs[i].ten));
+    for (const entry of sortedEntries) {
+        writer.writeUInt16BE(entry.code);
     }
     // startCode
     writer.writeUInt16BE(0xffff);
     // idDelta
-    for (let i = 0; i < segCount - 1; i++) {
-        writer.writeUInt16BE((-map(glyphs[i].ku, glyphs[i].ten) + i + 1) & 0xffff);
+    for (const entry of sortedEntries) {
+        writer.writeUInt16BE((-entry.code + entry.glyphId) & 0xffff);
     }
     writer.writeInt16BE(1);
     // idRangeOffsets 
@@ -609,7 +611,7 @@ function writeGLYF(glyphs: DRCSGlyphs[], writer: BinaryWriter) {
 }
 
 function writeLOCA(glyphs: DRCSGlyphs[], writer: BinaryWriter) {
-    writer.writeUInt32BE(2 * 6 * 1);
+    writer.writeUInt32BE(0);
     for (let i = 1; i <= glyphs.length + 1; i++) {
         writer.writeUInt32BE(2 * 6 * i);
     }
@@ -803,11 +805,17 @@ export enum FontId {
 }
 
 export function loadDRCS(drcs: Uint8Array<ArrayBuffer>, filterId?: number): DRCSGlyphs[] {
+    if (drcs.length < 1) {
+        return [];
+    }
     let off = 0;
     const nCode = drcs[off];
     off += 1;
     const ret: DRCSGlyphs[] = [];
     for (let i = 0; i < nCode; i++) {
+        if (off + 3 > drcs.length) {
+            break;
+        }
         const charCode1 = drcs[off];
         off += 1;
         const charCode2 = drcs[off];
@@ -816,28 +824,29 @@ export function loadDRCS(drcs: Uint8Array<ArrayBuffer>, filterId?: number): DRCS
         off += 1;
         const glyphs: DRCSGlyphs = { ku: charCode1 - 0x20, ten: charCode2 - 0x20, glyphs: [] };
         for (let j = 0; j < nFont; j++) {
+            if (off >= drcs.length) {
+                break;
+            }
             const b = drcs[off];
             off += 1;
             const fontId = (b >> 4) as FontId;
             const mode = b & 15;
-            //console.log(`${charCode1} ${charCode2} ${fontId}`);
             // charCode1 - 0x20, charCode2 - 0x20でJISの区点
             // これに0xA0を足すとEUC-JP
-            // modeは1のみが運用される
             if (mode === 0 || mode === 1) {
-                // depthは2のみが運用される(4階調)
-                const depth = drcs[off];
-                off += 1;
-                // 以下のフォントサイズのみが運用される (STD-B24 第二分冊 第二編 付属3 4.6.10 表4-10参照)
-                // 丸ゴシック(1) 16px, 20px, 24px, 30px, 36px
-                // 太丸ゴシック(3) 30px
-                // 角ゴシック(2) 20px, 24px
-                // DRCSは全角のみが運用される
-                const width = drcs[off];
-                off += 1;
-                const height = drcs[off];
-                off += 1;
+                const headerBytes = mode === 0 ? 2 : 3;
+                if (off + headerBytes > drcs.length) {
+                    break;
+                }
+                // mode === 0 (1ビット単色) は depth フィールドなし
+                const depth = mode === 0 ? 0 : drcs[off++];
+                const width = drcs[off++];
+                const height = drcs[off++];
                 const depthBits = Math.ceil(Math.log2(depth + 2));
+                const requiredBytes = (width * height * depthBits + 7) >> 3;
+                if (off + requiredBytes > drcs.length) {
+                    break;
+                }
                 let posBits = off * 8;
                 const bitmap = new Array(width * height);
                 if (filterId == null || (fontId as number) === filterId) {

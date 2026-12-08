@@ -205,8 +205,8 @@ const nvramAreas: NvramArea[] = [
         accessId: [],
         permissions: {
             "GR": "r",
-            "BS": "rw",
-            "CS": "",
+            "BS": "r",
+            "CS": "rw",
         },
         isSecure: false,
     },
@@ -277,11 +277,21 @@ export class NVRAM {
     }
 
     private getBroadcasterInfo(): BroadcasterInfo {
-        const bid = this.broadcasterDatabase.getBroadcasterId(this.resources.originalNetworkId, this.resources.serviceId);
+        const onid = this.resources.originalNetworkId;
+        const bid = this.broadcasterDatabase.getBroadcasterId(onid, this.resources.serviceId);
+        let broadcastType: BroadcastType | null = null;
+        if (onid === 4) {
+            broadcastType = "BS";
+        } else if (onid === 6 || onid === 7) {
+            broadcastType = "CS";
+        } else if (onid != null) {
+            broadcastType = "GR";
+        }
         return {
-            originalNetworkId: this.resources.originalNetworkId,
-            affiliationId: this.broadcasterDatabase.getAffiliationIdList(this.resources.originalNetworkId, bid),
+            originalNetworkId: onid,
+            affiliationId: this.broadcasterDatabase.getAffiliationIdList(onid, bid),
             broadcasterId: bid,
+            broadcastType,
             serviceId: this.resources.serviceId,
         };
     }
@@ -302,15 +312,18 @@ export class NVRAM {
         }
         const prefix = match?.groups.prefix;
         const block = parseInt(match?.groups.block) ?? -1;
-        for (const area of nvramAreas) {
-            if (prefix === area.prefix && area.isSecure === isSecure) {
-                if (area.startBlock <= block && area.lastBlock >= block) {
-                    return [
-                        { block, affiliationId, originalNetworkId, broadcasterId: broadcasterInfo.broadcasterId, broadcastType: broadcasterInfo.broadcastType },
-                        area
-                    ];
-                }
-            }
+        const matching = nvramAreas.filter((area) =>
+            prefix === area.prefix && area.isSecure === isSecure && area.startBlock <= block && area.lastBlock >= block
+        );
+        const preferred = broadcasterInfo.broadcastType != null
+            ? matching.find((area) => area.broadcastType === broadcasterInfo.broadcastType)
+                ?? matching.find((area) => area.permissions[broadcasterInfo.broadcastType!] !== "")
+            : matching[0];
+        if (preferred != null) {
+            return [
+                { block, affiliationId, originalNetworkId, broadcasterId: broadcasterInfo.broadcasterId, broadcastType: broadcasterInfo.broadcastType },
+                preferred
+            ];
         }
         return null;
     }
@@ -458,7 +471,12 @@ export class NVRAM {
         if (!strg) {
             return new Uint8Array(isFixed ? size : 0);
         }
-        const a = Uint8Array.from(window.atob(strg), c => c.charCodeAt(0));
+        let a: Uint8Array;
+        try {
+            a = Uint8Array.from(window.atob(strg), c => c.charCodeAt(0));
+        } catch {
+            return new Uint8Array(isFixed ? size : 0);
+        }
         if (isFixed) {
             if (a.length > size) {
                 return a.subarray(0, size);
@@ -600,6 +618,9 @@ export class NVRAM {
         const tz = date.getTimezoneOffset() * 60 * 1000;
         const jst = 9 * 60 * 60 * 1000;
         const updateTime = time - tz - jst;
+        if (Number.isNaN(updateTime)) {
+            return false;
+        }
         const currentTime = this.resources.currentTimeUnixMillis ?? new Date().getTime();
         if (currentTime < updateTime) {
             return false;
