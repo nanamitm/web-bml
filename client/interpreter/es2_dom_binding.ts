@@ -2611,5 +2611,6 @@ export function wrap(prototypes: Map<any, InterpreterObject>, map: WeakMap<any, 
     if (prototype.internalProperties.put != null) {
         wrapper.internalProperties.put = prototype.internalProperties.put;
     }
+    map.set(obj, wrapper);
     return wrapper;
 }

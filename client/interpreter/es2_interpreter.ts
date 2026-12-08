@@ -105,10 +105,14 @@ export class ES2Interpreter implements Interpreter {
                     };
                     const iter = run(program, { ...context, shouldInterrupt }) as Generator<Promise<any> | Interruption | typeof LAUNCH_DOCUMENT_CALLED, Completion>;
                     let lastResult: any = undefined;
+                    let hasError = false;
+                    let lastError: unknown = undefined;
                     while (true) {
                         executionStartTime = performance.now();
-                        const { value, done } = iter.next(lastResult);
+                        const { value, done } = hasError ? iter.throw(lastError) : iter.next(lastResult);
                         lastResult = undefined;
+                        hasError = false;
+                        lastError = undefined;
                         if (typeof value === "object" && value != null && "type" in value && value.type === "launchDocumentCalled") {
                             this.logger.debug(`${this.logger.prefix}browser.launchDocument called.`);
                             exit = true;
@@ -121,8 +125,23 @@ export class ES2Interpreter implements Interpreter {
                                     resolve(true);
                                 }, 50);
                             });
+                            if (this.content.context !== prevContext) {
+                                this.logger.error(`${this.logger.prefix}context switched during interruption`, this.content.context, prevContext);
+                                exit = true;
+                                break;
+                            }
                         } else if (value instanceof Promise) {
-                            lastResult = await value;
+                            try {
+                                lastResult = await value;
+                            } catch (err) {
+                                hasError = true;
+                                lastError = err;
+                            }
+                            if (this.content.context !== prevContext) {
+                                this.logger.error(`${this.logger.prefix}context switched during async call`, this.content.context, prevContext);
+                                exit = true;
+                                break;
+                            }
                         }
                         if (done) {
                             break;
