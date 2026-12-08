@@ -142,7 +142,7 @@ export function keyCodeToAribKey(keyCode: string): AribKeyCode | -1 {
         case "9":
             return AribKeyCode.Digit9;
         case "Enter":
-        case "Space":
+        case " ":
             return AribKeyCode.Enter;
         case "Backspace":
         case "X":
@@ -214,6 +214,11 @@ export class Content {
     private uaStyle?: HTMLStyleElement;
     private readonly showErrorMessage: (title: string, message: string, code?: string) => void;
     private readonly logger: Logger;
+    private readonly mutationObservers: MutationObserver[] = [];
+    private navigationId = 0;
+    private readonly onWindowBlur = () => {
+        this.keyProcessStatus = undefined;
+    };
     public constructor(
         bmlDocument: BML.BMLDocument,
         documentElement: HTMLElement,
@@ -242,6 +247,9 @@ export class Content {
         this.inputApplication = inputApplication;
         this.showErrorMessage = showErrorMessage ?? this.defaultShowErrorMessage.bind(this);
         this.logger = logger;
+        if (typeof window !== "undefined") {
+            window.addEventListener("blur", this.onWindowBlur);
+        }
 
         this.documentElement.addEventListener("keydown", (event) => {
             if (event.altKey || event.ctrlKey || event.metaKey) {
@@ -460,6 +468,7 @@ export class Content {
                 }
             };
             const observer = new MutationObserver(changed);
+            this.mutationObservers.push(observer);
             // 一応left, top, width, heightにはinheritが指定される可能性があるため親要素も監視する必要がある
             function observe(target: Node) {
                 do {
@@ -561,6 +570,7 @@ export class Content {
                     });
                 }
             });
+            this.mutationObservers.push(observer);
             observer.observe(newBody, {
                 attributeFilter: ["style", "web-bml-state"],
                 attributes: true,
@@ -614,6 +624,7 @@ export class Content {
             }
             this.eventDispatcher.resetCurrentEvent();
         }
+        this.disconnectMutationObservers();
         this.inputApplication?.cancel("unload");
         this.interpreter.reset();
         this.currentDateMode = 0;
@@ -621,8 +632,30 @@ export class Content {
         this.npt = undefined;
     }
 
+    private disconnectMutationObservers(): void {
+        for (const observer of this.mutationObservers) {
+            observer.disconnect();
+        }
+        this.mutationObservers.length = 0;
+    }
+
+    public destroy(): void {
+        this.navigationId++;
+        this.disconnectMutationObservers();
+        if (typeof window !== "undefined") {
+            window.removeEventListener("blur", this.onWindowBlur);
+        }
+        this.inputApplication?.cancel("unload");
+        this.eventQueue.reset();
+        this.interpreter.reset();
+        this.unloadAllDRCS();
+        this.keyProcessStatus = undefined;
+        this.loaded = false;
+    }
+
     // データ放送番組でなくなったときなど
     public async exitDocument() {
+        this.navigationId++;
         await this.unloadDocument();
         this.eventQueue.reset();
         this.unloadAllDRCS();
@@ -902,6 +935,7 @@ export class Content {
     }
 
     private async launchDocumentAsync(documentName: string, options?: LaunchDocumentOptions) {
+        const navId = ++this.navigationId;
         const withLink = options?.withLink ?? false;
         this.logger.log(`${this.logger.prefix}%claunchDocument`, "font-size: 4em", documentName);
         this.eventQueue.discard();
@@ -940,12 +974,16 @@ export class Content {
         }
         this.indicator?.setUrl(normalizedDocument.replace(/(^https?:\/\/)[^/]+/, (_, g: string) => g + "…"), true);
         const res = await this.resources.fetchResourceAsync(documentName);
+        if (navId !== this.navigationId) {
+            return NaN;
+        }
         if (res == null) {
-            if (normalizedDocument.startsWith("http")) {
-                this.fail("ネットワークエラー", "文書の取得に失敗しました", "E400");
-            }
             this.logger.error(`${this.logger.prefix}NOT FOUND`);
-            await this.quitDocument();
+            if (normalizedDocument.startsWith("http")) {
+                await this.fail("ネットワークエラー", "文書の取得に失敗しました", "E400");
+            } else {
+                await this.quitDocument();
+            }
             return NaN;
         }
         const ad = this.resources.activeDocument;
@@ -994,7 +1032,7 @@ export class Content {
                 // FIXME: changeイベントをフォーカス移動の際に発生させる (STD-B24 第二分冊(2/2) 5.3.1.3)
                 if (k >= AribKeyCode.Digit0 && k <= AribKeyCode.Digit9) {
                     const num = (k - AribKeyCode.Digit0).toString();
-                    if (focusElement.maxLength > focusElement.value.length) {
+                    if (focusElement.maxLength < 0 || focusElement.maxLength > focusElement.value.length) {
                         focusElement.value += num;
                     }
                 } else if (k === AribKeyCode.Back) {
@@ -1120,9 +1158,8 @@ export class Content {
                 }
                 if (currentFocus instanceof BML.BMLAnchorElement && currentFocus.href != "") {
                     if (!currentFocus.href.startsWith("#")) {
-                        if (this.launchDocument(currentFocus.href)) {
-                            return true;
-                        }
+                        this.launchDocument(currentFocus.href);
+                        return true;
                     } else {
                         this.focusFragment(currentFocus.href);
                     }
@@ -1137,6 +1174,7 @@ export class Content {
     private focusNextNavIndex(k: AribKeyCode, focusElement: HTMLElement) {
         let nextFocus = "";
         let nextFocusStyle = window.getComputedStyle(focusElement);
+        const visited = new Set<HTMLElement>([focusElement]);
         while (true) {
             if (k == AribKeyCode.Left) {
                 nextFocus = nextFocusStyle.getPropertyValue("--nav-left");
@@ -1151,6 +1189,10 @@ export class Content {
             if (Number.isFinite(nextFocusIndex) && nextFocusIndex >= 0 && nextFocusIndex <= 32767) {
                 const next = this.findNavIndex(nextFocusIndex);
                 if (next != null) {
+                    if (visited.has(next)) {
+                        break;
+                    }
+                    visited.add(next);
                     nextFocusStyle = window.getComputedStyle(next);
                     // 非表示要素であれば飛ばされる (STD-B24 第二分冊 (1/2 第二編) 5.4.13.3参照)
                     if (!this.isFocusable(next)) {
@@ -1208,7 +1250,11 @@ export class Content {
             if (keyCode === AribKeyCode.Enter) {
                 currentFocus.internalSetFocus(true);
             }
-            const computedStyle = window.getComputedStyle(this.getBody()!);
+            const body = this.getBody();
+            if (body == null) {
+                return false;
+            }
+            const computedStyle = window.getComputedStyle(body);
             const usedKeyList = computedStyle.getPropertyValue("--used-key-list").split(" ").filter(x => x.length);
             if (usedKeyList.length && usedKeyList[0] === "none") {
                 return false;

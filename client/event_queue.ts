@@ -319,6 +319,7 @@ type Timer = {
     handle: number | null,
     handler: TimerHandler,
     timeout: number,
+    args: any[],
 };
 
 type BMLTimerID = number;
@@ -351,15 +352,18 @@ export class EventQueue {
     }
 
     private readonly timerHandles = new Map<BMLTimerID, Timer>();
+    private nextTimerId: BMLTimerID = 1;
 
     public setInterval(handler: TimerHandler, timeout: number, ...args: any[]): BMLTimerID {
+        const id = this.nextTimerId++;
         const handle = window.setInterval(handler, timeout, ...args);
-        this.timerHandles.set(handle, {
+        this.timerHandles.set(id, {
             handle,
             handler,
             timeout,
+            args,
         });
-        return handle;
+        return id;
     }
 
     public pauseTimer(timerID: BMLTimerID): boolean {
@@ -380,7 +384,7 @@ export class EventQueue {
             return false;
         }
         if (timer.handle == null) {
-            timer.handle = window.setInterval(timer.handler, timer.timeout);
+            timer.handle = window.setInterval(timer.handler, timer.timeout, ...timer.args);
         }
         return true;
     }
