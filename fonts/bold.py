@@ -12,4 +12,4 @@ for glyph in font.glyphs():
     glyph.width = width
     glyph.vwidth = vwidth
 
-font.generate("KosugiMaru-Bold.woff2", flags = ("no-FFTM-table"))
+font.generate("KosugiMaru-Bold.woff2", flags = ("no-FFTM-table",))
