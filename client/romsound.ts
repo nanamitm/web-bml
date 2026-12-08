@@ -76,7 +76,8 @@ export function playRomSound(soundId: number, destination: AudioNode): boolean {
                         const cache = { buffer: audioBuffer.getChannelData(0), sampleRate: audioBuffer.sampleRate };
                         romSoundCache.set(soundId, cache);
                         playBuffer(destination, cache.buffer, cache.sampleRate);
-                    });
+                    }).catch(() => {});
+                    return true;
                 }
                 break;
         }

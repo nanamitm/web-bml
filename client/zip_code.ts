@@ -12,7 +12,8 @@ function decodeZipList(buffer: Uint8Array, length: number): ZipRange[] {
     let result: ZipRange[] = [];
     let off = 0;
     let prevFlag = 0;
-    while (off < length) {
+    const limit = Math.min(length, buffer.length);
+    while (off + 4 <= limit) {
         if (buffer[off] & 0x80) {
             let digits = buffer[off] & 0x7f;
             off++;
@@ -126,8 +127,14 @@ function decodeZipList(buffer: Uint8Array, length: number): ZipRange[] {
 }
 
 export function decodeZipCode(buffer: Uint8Array): ZipCode {
+    if (buffer.length < 2) {
+        return { excludeList: [], list: [] };
+    }
     let length = buffer[0];
     let excludeListLength = buffer[1];
+    if (length < 1 || excludeListLength > length - 1) {
+        return { excludeList: [], list: [] };
+    }
     return {
         excludeList: decodeZipList(buffer.slice(2), excludeListLength),
         list: decodeZipList(buffer.slice(2 + excludeListLength, 1 + length), length - 1 - excludeListLength)

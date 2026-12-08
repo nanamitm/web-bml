@@ -4,6 +4,9 @@ export function readCLUT(clut: Uint8Array<ArrayBuffer>): number[][] {
     const prevLength = table.length;
     table.length = 256;
     table = table.fill([0, 0, 0, 255], prevLength, 256);
+    if (clut.length < 1) {
+        return table;
+    }
     // STD-B24 第二分冊(2/2) A3 5.1.7 表5-8参照
     // clut_typeは0(YCbCr)のみ運用される
     const clutType = clut[0] & 0x80;
@@ -26,15 +29,24 @@ export function readCLUT(clut: Uint8Array<ArrayBuffer>): number[][] {
     let endIndex: number;
     if (startEndFlag) {
         if (depth == 0) {
+            if (index + 1 > clut.length) {
+                return table;
+            }
             startIndex = clut[index] >> 4;
             endIndex = clut[index] & 15;
             index++;
         } else if (depth == 1) {
+            if (index + 2 > clut.length) {
+                return table;
+            }
             // start_indexは17のみが運用される
             startIndex = clut[index++];
             // end_ndexは223のみが運用される
             endIndex = clut[index++];
         } else if (depth == 2) {
+            if (index + 4 > clut.length) {
+                return table;
+            }
             startIndex = clut[index++];
             startIndex = (startIndex << 8) | clut[index++];
             endIndex = clut[index++];
@@ -42,7 +54,13 @@ export function readCLUT(clut: Uint8Array<ArrayBuffer>): number[][] {
         } else {
             throw new Error("unexpected");
         }
+        if (startIndex > endIndex || endIndex >= 256) {
+            return table;
+        }
         for (let i = startIndex; i <= endIndex; i++) {
+            if (index + 4 > clut.length) {
+                break;
+            }
             let R: number;
             let G: number;
             let B: number;
