@@ -298,7 +298,7 @@ export class Resources {
         let requestCanceled = false;
         for (const [componentId, component] of this.componentRequests) {
             for (const [moduleId, moduleReq] of component.moduleRequests) {
-                component.moduleRequests.set(moduleId, moduleReq.filter((r) => {
+                const remaining = moduleReq.filter((r) => {
                     // lockedByがundefinedならlockModuleOnMemoryとlockModuleOnMemoryExの両方をキャンセル
                     // lockedByがlockModuleOnMemoryならlockModuleOnMemoryをキャンセル
                     // lockedByがlockModuleOnMemoryExならlockModuleOnMemoryExをキャンセル
@@ -308,7 +308,15 @@ export class Resources {
                         return false;
                     }
                     return true;
-                }));
+                });
+                if (remaining.length === 0) {
+                    component.moduleRequests.delete(moduleId);
+                } else {
+                    component.moduleRequests.set(moduleId, remaining);
+                }
+            }
+            if (component.moduleRequests.size === 0) {
+                this.componentRequests.delete(componentId);
             }
         }
         if (requestCanceled) {
@@ -326,10 +334,10 @@ export class Resources {
 
     private revokeCachedModule(componentId: number, module: CachedModule): void {
         // キャッシュされている(新たなバージョンのモジュールが存在しない)かロックされていれば無効にしない
-        if (this.cachedComponents.get(componentId)?.modules?.has(module.moduleId)) {
+        if (this.cachedComponents.get(componentId)?.modules?.get(module.moduleId)?.files === module.files) {
             return;
         }
-        if (this.lockedComponents.get(componentId)?.modules?.has(module.moduleId)) {
+        if (this.lockedComponents.get(componentId)?.modules?.get(module.moduleId)?.files === module.files) {
             return;
         }
         this.logger.log(`${this.logger.prefix}revoke`, moduleAndComponentToString(componentId, module.moduleId));
@@ -349,14 +357,22 @@ export class Resources {
         const moduleReq = moduleRequests?.get(moduleId);
         let requestCanceled = false;
         if (moduleRequests != null && moduleReq != null) {
-            moduleRequests.set(moduleId, moduleReq.filter((r) => {
+            const remaining = moduleReq.filter((r) => {
                 if (r.requestType === lockedBy) {
                     requestCanceled = true;
                     this.logger.log(`${this.logger.prefix}${lockedBy} request was canceled due to unlockModule`, moduleAndComponentToString(componentId, moduleId));
                     return false;
                 }
                 return true;
-            }));
+            });
+            if (remaining.length === 0) {
+                moduleRequests.delete(moduleId);
+                if (moduleRequests.size === 0) {
+                    this.componentRequests.delete(componentId);
+                }
+            } else {
+                moduleRequests.set(moduleId, remaining);
+            }
             if (requestCanceled) {
                 this.setReceivingStatus();
             }
@@ -756,10 +772,23 @@ export class Resources {
         const requests2: RemoteResourceRequest[] = [];
         this.remoteResourceRequests.set(full, requests2);
         this.indicator?.setNetworkingGetStatus(true);
-        const { response, headers } = await this.ip.get(full);
-        this.remoteResourceRequests.delete(full);
-        if (this.remoteResourceRequests.size === 0) {
-            this.indicator?.setNetworkingGetStatus(false);
+        let response: Uint8Array | undefined;
+        let headers: Headers | undefined;
+        try {
+            const res = await this.ip.get(full);
+            response = res.response;
+            headers = res.headers;
+        } catch (err) {
+            this.logger.error(`${this.logger.prefix}fetchRemoteResource failed`, full, err);
+            for (const { resolve } of requests2) {
+                resolve(null);
+            }
+            return null;
+        } finally {
+            this.remoteResourceRequests.delete(full);
+            if (this.remoteResourceRequests.size === 0) {
+                this.indicator?.setNetworkingGetStatus(false);
+            }
         }
         if (response == null || headers == null) {
             for (const { resolve } of requests2) {
@@ -938,6 +967,23 @@ export class Resources {
     }
 
     baseURIDirectory: string | null = null;
+
+    public destroy(): void {
+        const cached = [...this.cachedComponents.values()];
+        const locked = [...this.lockedComponents.values()];
+        this.cachedComponents.clear();
+        this.lockedComponents.clear();
+        for (const comp of cached) {
+            this.revokeCachedComponent(comp);
+        }
+        for (const comp of locked) {
+            this.revokeCachedComponent(comp);
+        }
+        for (const file of this.cachedRemoteResources.values()) {
+            this.revokeCachedFile(file);
+        }
+        this.cachedRemoteResources.clear();
+    }
 
     public setBaseURIDirectory(baseURIDirectory: string) {
         this.baseURIDirectory = uriToBaseURIDirectory(baseURIDirectory);
