@@ -252,7 +252,7 @@ export class EventDispatcher {
             type: "focus",
             target: event.target,
         } as BMLEvent);
-        const handler = event.target.getAttribute("onfocus");
+        const handler = event.target.getAttribute("arib-onfocus");
         if (handler) {
             if (await this.eventQueue.executeEventHandler(handler)) {
                 return true;
@@ -273,7 +273,7 @@ export class EventDispatcher {
             type: "blur",
             target: event.target,
         } as BMLEvent);
-        const handler = event.target.getAttribute("onblur");
+        const handler = event.target.getAttribute("arib-onblur");
         if (handler) {
             if (await this.eventQueue.executeEventHandler(handler)) {
                 return true;
@@ -288,7 +288,7 @@ export class EventDispatcher {
             type: "click",
             target: event.target,
         } as BMLEvent);
-        const handler = event.target.getAttribute("onclick");
+        const handler = event.target.getAttribute("arib-onclick");
         if (handler) {
             if (await this.eventQueue.executeEventHandler(handler)) {
                 return true;
@@ -303,7 +303,7 @@ export class EventDispatcher {
             type: "change",
             target: event.target,
         } as BMLEvent);
-        const handler = event.target.getAttribute("onchange");
+        const handler = event.target.getAttribute("arib-onchange");
         if (handler) {
             if (await this.eventQueue.executeEventHandler(handler)) {
                 return true;

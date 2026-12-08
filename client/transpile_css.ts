@@ -157,7 +157,7 @@ async function processRule(node: css.Node, opts: CSSTranspileOptions): Promise<u
                 const parsed = parseCSSValue(decl.value);
                 if (parsed) {
                     // Chrome, Safariだとurl()の中身だけがエスケープされて面倒なので回避
-                    decl.value = "url(\"" + parsed + "\")";
+                    decl.value = "url(\"" + parsed.replace(/[\\"]/g, "\\$&") + "\")";
                 }
             }
             return decl.value;
@@ -309,7 +309,7 @@ export async function transpileCSS(style: string, opts: CSSTranspileOptions): Pr
     if (opts.inline) {
         style = "*{" + style + "}";
     }
-    const parsed = css.parse(style);
+    const parsed = css.parse(style, { silent: true });
     if (!parsed) {
         return style;
     }
