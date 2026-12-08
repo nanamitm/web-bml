@@ -354,11 +354,13 @@ export class BMLBrowser {
     }
 
     public destroy(): void {
+        this.eventQueue.discard();
+        this.content.destroy();
+        this.resources.destroy();
         for (const font of this.fonts) {
             document.fonts.delete(font);
         }
         this.fonts.length = 0;
-        this.content.unloadAllDRCS();
         if (this.defaultAudioNodeProvider != null) {
             this.defaultAudioNodeProvider.destroy();
         }

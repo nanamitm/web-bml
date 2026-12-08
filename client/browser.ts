@@ -457,7 +457,7 @@ const cproAPIGroup = new Map([
     ["EPG.Basic", 1],
     ["EPG.Ext", 0],
     ["Persistent.Basic", 1],
-    ["Com.IP.GetType ", 1],
+    ["Com.IP.GetType", 1],
     ["Com.IP", 1],
     ["Com.IP.Transmit", 1],
     ["Ctrl.Basic", 1],
@@ -633,15 +633,21 @@ export class BrowserAPI {
             }
             if (charset === "EUC-JP") {
                 this.indicator?.setNetworkingPostStatus(true);
-                const { resultCode, statusCode, response } = await this.ip.transmitTextDataOverIP(uri, new TextEncoder().encode("Denbun=" + encodeBinary(encodeEUCJP(text))));
-                this.indicator?.setNetworkingPostStatus(false);
-                return [resultCode, statusCode, decodeEUCJP(response)];
+                try {
+                    const { resultCode, statusCode, response } = await this.ip.transmitTextDataOverIP(uri, new TextEncoder().encode("Denbun=" + encodeBinary(encodeEUCJP(text))));
+                    return [resultCode, statusCode, decodeEUCJP(response)];
+                } finally {
+                    this.indicator?.setNetworkingPostStatus(false);
+                }
             } else if (charset === "Shift_JIS") {
                 // Cプロファイル
                 this.indicator?.setNetworkingPostStatus(true);
-                const { resultCode, statusCode, response } = await this.ip.transmitTextDataOverIP(uri, new TextEncoder().encode("Denbun=" + encodeBinary(encodeShiftJIS(text))));
-                this.indicator?.setNetworkingPostStatus(false);
-                return [resultCode, statusCode, decodeShiftJIS(response)];
+                try {
+                    const { resultCode, statusCode, response } = await this.ip.transmitTextDataOverIP(uri, new TextEncoder().encode("Denbun=" + encodeBinary(encodeShiftJIS(text))));
+                    return [resultCode, statusCode, decodeShiftJIS(response)];
+                } finally {
+                    this.indicator?.setNetworkingPostStatus(false);
+                }
             } else {
                 return [NaN, "", ""];
             }
@@ -950,7 +956,7 @@ export class BrowserAPI {
                 this.logger.log(`${this.logger.prefix}lockModuleOnMemory: module not cached`, module);
                 this.resources.fetchResourceAsync(module, "lockModuleOnMemory").then(() => {
                     const cachedModule = this.resources.lockCachedModule(componentId, moduleId, "lockModuleOnMemory");
-                    if (cachedModule == null) {
+                    if (!cachedModule) {
                         // 発生しない?
                         return;
                     }
@@ -1003,7 +1009,7 @@ export class BrowserAPI {
                         }
                     }
                     const cachedModule = this.resources.lockCachedModule(componentId, moduleId, "lockModuleOnMemoryEx");
-                    this.eventDispatcher.dispatchModuleLockedEvent(module, true, cachedModule == null ? -2 : 0);
+                    this.eventDispatcher.dispatchModuleLockedEvent(module, true, !cachedModule ? -2 : 0);
                 });
                 return 1;
             }
@@ -1064,6 +1070,9 @@ export class BrowserAPI {
                 if (f == null) {
                     this.logger.error(`${this.logger.prefix}unknown getBrowserSupport functionname`, sProvider, functionname, ...additionalinfoList);
                     return 0;
+                }
+                if (typeof f === "number") {
+                    return f;
                 }
                 const a1 = f.get(additionalinfo);
                 if (a1 == null) {
@@ -1132,6 +1141,9 @@ export class BrowserAPI {
                 if (f == null) {
                     this.logger.error(`${this.logger.prefix}unknown getBrowserSupport functionname`, sProvider, functionname, ...additionalinfoList);
                     return 0;
+                }
+                if (typeof f === "number") {
+                    return f;
                 }
                 const a1 = f.get(additionalinfo);
                 if (a1 == null) {
