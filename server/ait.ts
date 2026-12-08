@@ -74,7 +74,7 @@ function readTransportProtocol(d: Uint8Array): AITTransportProtocol | undefined 
                 serviceId: (d[off + 4] << 8) | d[off + 5],
                 componentTag: d[off + 6],
             };
-        } else if (d.length > off) {
+        } else if (!remote && d.length > off) {
             result.carousel = { componentTag: d[off] };
         }
     }
@@ -108,6 +108,9 @@ function* descriptors(d: Uint8Array): Generator<[number, Uint8Array]> {
     while (off + 2 <= d.length) {
         const tag = d[off];
         const len = d[off + 1];
+        if (off + 2 + len > d.length) {
+            break;
+        }
         yield [tag, d.subarray(off + 2, off + 2 + len)];
         off += 2 + len;
     }
@@ -119,7 +122,7 @@ export function parseAITSection(s: Uint8Array): AITSection | undefined {
     }
     const sectionLength = ((s[1] & 0x0f) << 8) | s[2];
     const end = 3 + sectionLength - 4;
-    if (end > s.length) {
+    if (sectionLength < 13 || end > s.length) {
         return undefined;
     }
     const applicationType = (s[3] << 8) | s[4];
@@ -133,6 +136,9 @@ export function parseAITSection(s: Uint8Array): AITSection | undefined {
     let off = 8;
     const commonLength = ((s[off] & 0x0f) << 8) | s[off + 1];
     off += 2;
+    if (off + commonLength + 2 > end) {
+        return undefined;
+    }
     const commonTransports: AITTransportProtocol[] = [];
     for (const [tag, d] of descriptors(s.subarray(off, off + commonLength))) {
         if (tag === 0x02) {
@@ -148,11 +154,12 @@ export function parseAITSection(s: Uint8Array): AITSection | undefined {
     const loopEnd = Math.min(off + loopLength, end);
     const applications: AITApplication[] = [];
     while (off + 9 <= loopEnd) {
-        const organizationId = (s[off] << 8) | s[off + 1];
-        const applicationId = ((s[off + 2] << 24) | (s[off + 3] << 16) | (s[off + 4] << 8) | s[off + 5]) >>> 0;
+        const organizationId = ((s[off] << 24) | (s[off + 1] << 16) | (s[off + 2] << 8) | s[off + 3]) >>> 0;
+        const applicationId = (s[off + 4] << 8) | s[off + 5];
         const controlCode = s[off + 6];
         const descLength = ((s[off + 7] & 0x0f) << 8) | s[off + 8];
         off += 9;
+        const descEnd = Math.min(off + descLength, loopEnd);
         const app: AITApplication = {
             organizationId,
             applicationId,
@@ -165,12 +172,13 @@ export function parseAITSection(s: Uint8Array): AITSection | undefined {
             transports: [],
             boundaries: [],
         };
-        for (const [tag, d] of descriptors(s.subarray(off, off + descLength))) {
+        for (const [tag, d] of descriptors(s.subarray(off, descEnd))) {
             if (tag === 0x00 && d.length >= 1) {
                 // application_descriptor
                 const profilesLength = d[0];
+                const profilesEnd = Math.min(1 + profilesLength, d.length);
                 let p = 1;
-                while (p + 5 <= 1 + profilesLength) {
+                while (p + 5 <= profilesEnd) {
                     app.profiles.push({ profile: (d[p] << 8) | d[p + 1], major: d[p + 2], minor: d[p + 3], micro: d[p + 4] });
                     p += 5;
                 }
@@ -206,6 +214,7 @@ export function parseAITSection(s: Uint8Array): AITSection | undefined {
  */
 export class SectionAssembler {
     private buffer: Uint8Array | undefined;
+    private headerBuf: Uint8Array | undefined;
     private filled = 0;
     private lastCC = -1;
     constructor(private readonly onSection: (section: Uint8Array) => void) { }
@@ -216,25 +225,51 @@ export class SectionAssembler {
         }
         if (this.lastCC !== -1 && ((this.lastCC + 1) & 15) !== packet.continuityCounter) {
             this.buffer = undefined;
+            this.headerBuf = undefined;
         }
         this.lastCC = packet.continuityCounter;
         let payload = packet.data.subarray(packet.payloadOffset);
+        if (payload.length === 0) {
+            return;
+        }
         if (packet.payloadUnitStartIndicator) {
             const pointer = payload[0];
+            if (1 + pointer > payload.length) {
+                this.buffer = undefined;
+                this.headerBuf = undefined;
+                return;
+            }
             const head = payload.subarray(1, 1 + pointer);
-            if (this.buffer != null) {
+            if (this.headerBuf != null) {
+                const combined = new Uint8Array(this.headerBuf.length + head.length);
+                combined.set(this.headerBuf, 0);
+                combined.set(head, this.headerBuf.length);
+                this.headerBuf = undefined;
+                this.startSections(combined);
+            } else if (this.buffer != null) {
                 this.append(head);
             }
             this.buffer = undefined;
+            this.headerBuf = undefined;
             payload = payload.subarray(1 + pointer);
             this.startSections(payload);
+        } else if (this.headerBuf != null) {
+            const combined = new Uint8Array(this.headerBuf.length + payload.length);
+            combined.set(this.headerBuf, 0);
+            combined.set(payload, this.headerBuf.length);
+            this.headerBuf = undefined;
+            this.startSections(combined);
         } else if (this.buffer != null) {
             this.append(payload);
         }
     }
 
     private startSections(payload: Uint8Array) {
-        while (payload.length >= 3 && payload[0] !== 0xff) {
+        while (payload.length > 0 && payload[0] !== 0xff) {
+            if (payload.length < 3) {
+                this.headerBuf = payload.slice();
+                return;
+            }
             const length = 3 + (((payload[1] & 0x0f) << 8) | payload[2]);
             this.buffer = new Uint8Array(length);
             this.filled = 0;
