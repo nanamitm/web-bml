@@ -110,6 +110,8 @@ player.setPRAAudioNode(new AudioContext().destination);
 function onMessage(msg: ResponseMessage) {
     if (msg.type === "pes") {
         player.push(msg.streamId, Uint8Array.from(msg.data), msg.pts);
+    } else if (msg.type === "pmt") {
+        player.setCaptionProfile(msg.components.some(x => x.dataComponentId === 0x000d) ? 18 : 8);
     } else if (msg.type === "pcr") {
         pcr = (msg.pcrBase + msg.pcrExtension / 300) / 90;
     }
@@ -128,6 +130,9 @@ async function delayAsync(msec: number): Promise<void> {
 }
 
 async function openReadableStream(stream: ReadableStream<Uint8Array>) {
+    await player.ready;
+    player.resetCaptions();
+    pcr = basePCR = baseTime = undefined;
     const reader = stream.getReader();
     const params = new URLSearchParams(location.search);
     const serviceId = Number.parseInt(params.get("demultiplexServiceId") ?? "");
@@ -201,3 +206,5 @@ if (tsUrlSubmit != null) {
         }
     });
 }
+
+window.addEventListener("pagehide", () => player.destroy());

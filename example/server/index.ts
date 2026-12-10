@@ -158,6 +158,27 @@ function readFileAsync(path: string): Promise<Buffer> {
 }
 
 
+// Only explicitly listed generated caption assets are served here.
+router.get('/caption-wasm/:asset', async ctx => {
+    const asset = ctx.params.asset;
+    const contentTypes: Record<string, string> = {
+        'aribcaption.mjs': 'text/javascript; charset=utf-8',
+        'aribcaption_wasm.mjs': 'text/javascript; charset=utf-8',
+        'aribcaption_wasm.wasm': 'application/wasm',
+        'KosugiMaru-Regular.ttf': 'font/ttf',
+        'font-LICENSE.txt': 'text/plain; charset=utf-8',
+        'font-AUTHORS.txt': 'text/plain; charset=utf-8',
+        'libaribcaption-LICENSE.txt': 'text/plain; charset=utf-8',
+        'FreeType-LICENSE.txt': 'text/plain; charset=utf-8',
+        'THIRD-PARTY.txt': 'text/plain; charset=utf-8',
+    };
+    if (!Object.hasOwn(contentTypes, asset)) { ctx.status = 404; return; }
+    const file = path.join('dist', 'caption-wasm', asset);
+    try { await fsAsync.access(file); } catch { ctx.status = 404; return; }
+    ctx.body = fs.createReadStream(file);
+    ctx.set('Content-Type', contentTypes[asset]);
+});
+
 router.get('/arib.js', async ctx => {
     ctx.body = fs.createReadStream("dist/arib.js");
     ctx.set('Content-Type', 'text/javascript; charset=utf-8')

@@ -5,7 +5,10 @@
   "license": "MIT",
   "scripts": {
     "build": "tsc",
-    "watch": "tsc -w"
+    "watch": "tsc -w",
+    "caption:prepare": "node tools/prepare-caption-wasm.mjs",
+    "test:caption": "node tools/prepare-caption-wasm.mjs --if-missing && npm run build && node --test tests/caption.test.cjs",
+    "test:caption:browser": "node tests/caption-browser.cjs"
   },
   "files": [
     "client",
@@ -29,6 +32,10 @@
     "./protocol": {
       "types": "./dist/server/ws_api.d.ts",
       "default": "./dist/server/ws_api.js"
+    },
+    "./caption": {
+      "types": "./dist/client/caption/index.d.ts",
+      "default": "./dist/client/caption/index.js"
     }
   },
   "dependencies": {
@@ -40,7 +47,9 @@
   },
   "devDependencies": {
     "@types/css": "^0.0.38",
-    "typescript": "^6.0.3"
+    "playwright": "1.58.2",
+    "typescript": "^6.0.3",
+    "wawoff2": "2.0.1"
   },
   "workspaces": [
     "example",

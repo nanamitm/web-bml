@@ -6,6 +6,8 @@ export abstract class VideoPlayer {
         this.container = container;
     }
     public abstract setSource(source: string): void;
+    public setCaptionProfile(_profile: 8 | 18): void {}
+    public destroy(): void {}
     public play() {
         this.video.play();
     }

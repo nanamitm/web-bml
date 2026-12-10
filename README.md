@@ -26,6 +26,7 @@ npm run build
 ```
 
 ```sh
+npm run caption:prepare # Emscripten SDK / CMake 3.28+ / Ninja が必要
 npm -w example run build
 npm -w example run start [input.ts]
 ```
@@ -72,13 +73,18 @@ null以外はffmpegが必須
     * デフォルト
     * mpegts.jsを利用
     * 低遅延で再生されるまでが速い
-    * aribb24.jsによる字幕に対応
+    * libaribcaption（WASM）による字幕に対応
     * 生配信にのみ対応
         * ただしffmpegのオプションに-reを付けて等速にしているため録画でも一応は動く
 * hls
     * hls.jsを利用
-    * aribb24.jsによる字幕に対応
+    * libaribcaption（WASM）による字幕に対応
     * 特に理由がなければh264-mpegtsで良い
+
+## 字幕プレイヤー
+
+共通API `web-bml/caption`、WASMの準備、既存ビルドの利用、サンプルの移行範囲は
+[共通字幕プレイヤー](documents/caption-player.md)を参照してください。
 
 ## 設定
 
