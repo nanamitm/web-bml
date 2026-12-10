@@ -55,6 +55,7 @@ const format = new URLSearchParams(location.search).get("format");
 const ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/api/ws?param=" + encodeURIComponent(JSON.stringify(getParametersFromUrl(location.href))));
 
 let player: VideoPlayer | undefined;
+let captionProfile: 8 | 18 = 8;
 // BML文書と動画と字幕が入る要素
 const browserElement = document.getElementById("data-broadcasting-browser")!;
 // 動画が入っている要素
@@ -201,6 +202,7 @@ function onMessage(msg: ResponseMessage) {
     if (msg.type === "videoStreamUrl") {
         const videoElement = videoContainer.querySelector("video") as HTMLVideoElement;
         const ccContainer = browserElement.querySelector(".arib-video-cc-container") as HTMLElement;
+        player?.destroy();
         switch (format) {
             case "mp4":
                 player = new MP4VideoPlayer(videoElement, ccContainer);
@@ -219,11 +221,15 @@ function onMessage(msg: ResponseMessage) {
                 player = new MPEGTSVideoPlayer(videoElement, ccContainer);
                 break;
         }
+        player.setCaptionProfile(captionProfile);
         player.setSource(msg.videoStreamUrl);
         player.setPRAAudioNode(new AudioContext().destination);
         player.play();
         videoElement.style.display = "";
         remoteControl.player = player;
+    } else if (msg.type === "pmt") {
+        captionProfile = msg.components.some(x => x.dataComponentId === 0x000d) ? 18 : 8;
+        player?.setCaptionProfile(captionProfile);
     } else if (msg.type === "pes") {
         if (player instanceof WebmVideoPlayer) {
             player.push(msg.streamId, Uint8Array.from(msg.data), msg.pts);
@@ -235,3 +241,5 @@ ws.addEventListener("message", (event) => {
     const msg = JSON.parse(event.data) as ResponseMessage;
     onMessage(msg);
 });
+
+window.addEventListener("pagehide", () => player?.destroy());

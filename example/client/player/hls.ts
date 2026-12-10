@@ -1,55 +1,50 @@
 import Hls from "hls.js";
-import * as aribb24js from "aribb24.js";
-import { VideoPlayer } from "./video_player";
-import { playRomSound } from "web-bml";
+import { extractCaptionID3, extractCaptionCue } from "web-bml/caption";
+import { WasmCaptionVideoPlayer } from "./wasm_caption";
 
-export class HLSVideoPlayer extends VideoPlayer {
-    captionRenderer: aribb24js.SVGRenderer | null = null;
-
-    private PRACallback = (index: number): void => {
-        if (this.audioNode == null || this.container.style.display === "none") {
-            return;
-        }
-        playRomSound(index, this.audioNode);
-    }
-
-    public setSource(source: string): void {
-        const captionOption: aribb24js.SVGRendererOption = {
-            normalFont: "丸ゴシック",
-            enableAutoInBandMetadataTextTrackDetection: !Hls.isSupported(),
-            forceStrokeColor: true,
-            PRACallback: this.PRACallback,
-        };
-        const renderer = new aribb24js.SVGRenderer(captionOption);
-        this.captionRenderer = renderer;
-        renderer.attachMedia(this.video);
+export class HLSVideoPlayer extends WasmCaptionVideoPlayer {
+    private hls?: Hls;
+    private tracks = new Map<TextTrack, () => void>();
+    private seen = new WeakSet<TextTrackCue>();
+    private addTrack = (event: TrackEvent) => { if (event.track instanceof TextTrack) this.watchTrack(event.track); };
+    private clearSeen = () => { this.seen = new WeakSet(); };
+    public override setSource(source: string): void {
+        this.hls?.destroy(); this.resetCaptions(); this.clearSeen(); this.startCaptionClock();
         if (Hls.isSupported()) {
-            var hls = new Hls({
-                manifestLoadingTimeOut: 60 * 1000,
-            });
-            hls.on(Hls.Events.FRAG_PARSING_METADATA, (_event, data) => {
+            this.hls = new Hls({ manifestLoadingTimeOut: 60000 });
+            this.hls.on(Hls.Events.FRAG_PARSING_METADATA, (_event, data) => {
                 for (const sample of data.samples) {
-                    renderer.pushID3v2Data(sample.pts, sample.data);
+                    for (const payload of extractCaptionID3(sample.data))
+                        this.pushAt(payload[0] === 0x80 ? 0xbd : 0xbf, payload, sample.pts * 1000);
                 }
             });
-            hls.loadSource(source + ".m3u8");
-            hls.attachMedia(this.video);
-        } else if (this.video.canPlayType('application/vnd.apple.mpegurl')) {
+            this.hls.loadSource(source + ".m3u8"); this.hls.attachMedia(this.video);
+        } else if (this.video.canPlayType("application/vnd.apple.mpegurl")) {
+            this.video.textTracks.addEventListener("addtrack", this.addTrack);
+            this.video.addEventListener("seeking", this.clearSeen);
+            for (const track of Array.from(this.video.textTracks)) this.watchTrack(track);
             this.video.src = source + ".m3u8";
         }
     }
-
-    public showCC(): void {
-        this.captionRenderer?.show();
+    private watchTrack(track: TextTrack): void {
+        if (track.kind !== "metadata" || this.tracks.has(track)) return;
+        const consume = () => {
+            if (this.video.seeking) return;
+            for (const cue of Array.from(track.activeCues ?? [])) {
+                if (this.seen.has(cue)) continue;
+                this.seen.add(cue);
+                for (const payload of extractCaptionCue(cue))
+                    this.pushAt(payload[0] === 0x80 ? 0xbd : 0xbf, payload, cue.startTime * 1000);
+            }
+        };
+        this.tracks.set(track, consume);
+        track.mode = "hidden"; track.addEventListener("cuechange", consume); consume();
     }
-
-    public hideCC(): void {
-        this.captionRenderer?.hide();
-    }
-
-    private audioNode?: AudioNode;
-
-    public override setPRAAudioNode(audioNode?: AudioNode): void {
-        this.audioNode = audioNode;
+    public override destroy(): void {
+        super.destroy(); this.hls?.destroy(); this.hls = undefined;
+        this.video.textTracks.removeEventListener("addtrack", this.addTrack);
+        this.video.removeEventListener("seeking", this.clearSeen);
+        for (const [track, listener] of this.tracks) track.removeEventListener("cuechange", listener);
+        this.tracks.clear();
     }
 }

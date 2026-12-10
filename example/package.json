@@ -7,11 +7,11 @@
         "start": "node build/server/index.js",
         "build": "webpack --mode=production && tsc",
         "watch:client": "webpack --mode=development -w",
-        "dev": "ts-node server/index.ts"
+        "dev": "ts-node server/index.ts",
+        "prebuild": "node ../tools/prepare-caption-wasm.mjs --if-missing"
     },
     "dependencies": {
         "arib-subtitle-timedmetadater": "^4.0.10",
-        "aribb24.js": "^1.10.9",
         "dotenv": "^16.0.3",
         "hls.js": "^1.2.1",
         "koa": "^2.13.4",
